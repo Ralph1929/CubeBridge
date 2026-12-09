@@ -273,26 +273,33 @@ MINIMAL_MCU_NETS = (
     ("PA14", "SWCLK", "port"),
 )
 
-#: 外围件布局：器件键 → (槽位 x, 槽位 y)
+#: MCU 摆放位置。A4 图框是 (0,0)–(1170,825)、标题栏占右下角（x>430 且 y>560），
+#: 所以绘图区实际可用 x∈[60,1120]、y∈[60,540]。器件原点必须给正值，
+#: 用负坐标会直接落到图框外（2026-12-09 导出图片时才发现）。
+MINIMAL_MCU_AT = (500, 380)
+
+#: 外围件布局：器件键 → (槽位 x, 槽位 y)，两列分居 MCU 左右
+#: 注意 EDA 的 y 轴向上为正，y 值越大在图上越靠上；
+#: 标题栏占视觉右下角（x>430 且 y<330），右侧那列必须把 y 抬到 350 以上才不压栏。
 MINIMAL_LAYOUT = (
-    ("res_10k", -400, 0),      # NRST 上拉
-    ("res_10k", -400, -120),   # BOOT0 下拉
-    ("cap_100n", -400, 160),   # 去耦 1
-    ("cap_100n", -400, 260),   # 去耦 2
-    ("xtal_8m", 420, 200),     # 8MHz 晶振
-    ("cap_22p", 640, 200),     # OSC_IN 负载电容
-    ("cap_22p", 640, 300),     # OSC_OUT 负载电容
+    ("res_10k", 180, 140),     # NRST 上拉（左列最下）
+    ("res_10k", 180, 260),     # BOOT0 下拉
+    ("cap_100n", 180, 380),    # 去耦 1
+    ("cap_100n", 180, 500),    # 去耦 2（左列最上）
+    ("xtal_8m", 830, 520),     # 8MHz 晶振（右列最上）
+    ("cap_22p", 830, 440),     # OSC_IN 负载电容
+    ("cap_22p", 830, 360),     # OSC_OUT 负载电容
 )
 
 #: 外围件两端接什么：器件键 → (1 脚网络, 2 脚网络)
 MINIMAL_PERIPHERAL_NETS = {
-    "res_10k@-400,0": ("NRST", "3V3"),
-    "res_10k@-400,-120": ("BOOT0", "GND"),
-    "cap_100n@-400,160": ("3V3", "GND"),
-    "cap_100n@-400,260": ("3V3", "GND"),
-    "xtal_8m@420,200": ("OSC_IN", "OSC_OUT"),
-    "cap_22p@640,200": ("OSC_IN", "GND"),
-    "cap_22p@640,300": ("OSC_OUT", "GND"),
+    "res_10k@180,140": ("NRST", "3V3"),
+    "res_10k@180,260": ("BOOT0", "GND"),
+    "cap_100n@180,380": ("3V3", "GND"),
+    "cap_100n@180,500": ("3V3", "GND"),
+    "xtal_8m@830,520": ("OSC_IN", "OSC_OUT"),
+    "cap_22p@830,440": ("OSC_IN", "GND"),
+    "cap_22p@830,360": ("OSC_OUT", "GND"),
 }
 
 #: 每个网络应有的引脚数，用来对账网表；数量来自上面三张表逐条相加，不是估的
@@ -328,7 +335,7 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
     project_uuid = builder.create_project(friendly, name, "CubeBridge 最小系统模板")
     page = builder.new_page(project_uuid)
 
-    mcu = builder.place("mcu", 0, 0)
+    mcu = builder.place("mcu", MINIMAL_MCU_AT[0], MINIMAL_MCU_AT[1])
     steps: List[dict] = [{"step": "place_mcu", "pid": mcu["pid"], "name": mcu["name"]}]
 
     for pin_name, net, kind in MINIMAL_MCU_NETS:

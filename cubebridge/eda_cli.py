@@ -113,6 +113,21 @@ class EdaCli:
         self._owned_session = True
         return self.session_id
 
+    def open_path(self, project_path) -> str:
+        """按本地工程路径打开（.eprj3 文件夹工程会与编辑器双向同步）。
+
+        与 `open` 的区别：`open` 只起一个空编辑器，工程树要自己建；
+        这里直接把磁盘上的现成工程挂进会话，适合"回看已生成的东西"。
+        """
+        source = Path(project_path)
+        if not source.exists():
+            raise EdaCliError("工程不存在：{0}".format(source))
+        value = self._unwrap(
+            self._run(["open", "--path", str(source), "--headless", "true"]), "按路径打开工程")
+        self.session_id = value["sessionId"]
+        self._owned_session = True
+        return self.session_id
+
     def session_alive(self) -> bool:
         """会话还在不在——服务被关掉后 invoke 会报 session 不存在。"""
         if not self.session_id:
