@@ -1,0 +1,97 @@
+"""命令行入口：python -m cubebridge <parse|check> <ioc> [--pinmap 路径] [--json]
+
+退出码：0 全部通过；1 存在 error 级问题；2 参数或文件错误。
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .errors import CubebridgeError
+from .ioc_parser import parse_ioc
+from .pinmap import PinMap
+
+DEFAULT_PINMAP = Path(__file__).resolve().parent.parent / "data" / "pinmap_f103c8t6_lqfp48.json"
+
+
+def _print_issues(issues) -> None:
+    """按级别打印诊断，error 在前。"""
+    for item in sorted(issues, key=lambda x: (x.level != "error", x.code)):
+        pin = " [{0}]".format(item.pin) if item.pin else ""
+        print("{0:<7} {1:<24}{2} {3}".format(item.level.upper(), item.code, pin, item.message))
+
+
+def cmd_parse(args) -> int:
+    """只解析，不查映射表。"""
+    contract, issues = parse_ioc(args.ioc)
+    if args.json:
+        print(json.dumps(contract.to_dict(), ensure_ascii=False, indent=2))
+    if issues:
+        _print_issues(issues)
+    errors = [item for item in issues if item.level == "error"]
+    if not args.json:
+        print("芯片 {0} / 封装 {1} / CubeMX {2} / 脚位 {3} 个，其中已配信号 {4} 个"
+              .format(contract.mcu_cpn, contract.package, contract.cubemx_version,
+                      len(contract.pins), len(contract.configured_pins())))
+    return 1 if errors else 0
+
+
+def cmd_check(args) -> int:
+    """解析 + 三重映射断言，任一不过即失败。"""
+    contract, issues = parse_ioc(args.ioc)
+    pinmap = PinMap.load(args.pinmap)
+    issues = list(issues) + pinmap.check(contract)
+
+    bindings = []
+    errors = [item for item in issues if item.level == "error"]
+    if not errors:
+        bindings = pinmap.resolve(contract)
+
+    if args.json:
+        print(json.dumps({"bindings": [item.to_dict() for item in bindings],
+                          "issues": [item.to_dict() for item in issues]},
+                         ensure_ascii=False, indent=2))
+    else:
+        for item in bindings:
+            print("脚 {0:>2}  {1:<6} {2}".format(item.symbol_pin, item.name, item.signal))
+        if issues:
+            print("-" * 48)
+            _print_issues(issues)
+        print("映射结果：{0}，问题 {1} 条（error {2}）"
+              .format("通过" if not errors else "失败", len(issues), len(errors)))
+    return 1 if errors else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """装配命令行参数。"""
+    parser = argparse.ArgumentParser(prog="cubebridge", description="CubeMX .ioc → 立创EDA 协同工具")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    for name, handler, help_text in (
+        ("parse", cmd_parse, "解析 .ioc 并输出引脚契约表"),
+        ("check", cmd_check, "解析后用映射表做三重断言"),
+    ):
+        item = sub.add_parser(name, help=help_text)
+        item.add_argument("ioc", help=".ioc 文件路径")
+        item.add_argument("--pinmap", default=str(DEFAULT_PINMAP), help="映射表 JSON 路径")
+        item.add_argument("--json", action="store_true", help="以 JSON 输出")
+        item.set_defaults(handler=handler)
+    return parser
+
+
+def main(argv=None) -> int:
+    """命令行主函数，返回进程退出码。"""
+    args = build_parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except CubebridgeError as exc:
+        print("失败：{0}".format(exc), file=sys.stderr)
+        return 2
+    except FileNotFoundError as exc:
+        print("文件不存在：{0}".format(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
