@@ -28,7 +28,11 @@ from .errors import GenerateError
 from .pinmap import normalize_symbol_pin_name
 
 #: 引脚外拉段长度（10mil 为单位），够放一个端口的图形，又不至于撞到隔壁器件
-STUB_LENGTH = 30
+STUB_LENGTH = 60
+
+#: 相邻引脚交错外拉时多出来的长度。实测 20 单位之内两行标签文字仍会叠在一起，
+#: 32 单位可以把文字彻底错开，又不会伸到右侧器件列上。
+STAGGER_STEP = 32
 
 #: 网络类型到标识形式的对应
 NET_KINDS = ("power", "ground", "port")
@@ -147,12 +151,20 @@ const dir = pin.rot === 180 ? [-1, 0] : pin.rot === 0 ? [1, 0] : pin.rot === 90 
 const sx = pin.x + dir[0] * a.len;
 const sy = pin.y + dir[1] * a.len;
 
-await eda.sch_PrimitiveWire.create([[pin.x, pin.y, sx, sy]], a.net);
+// 电源/地标识的文字默认画在图形左侧，右侧引脚用它就会压住符号里的引脚名
+// （实测 VDD_2 被压成 "3V2"），所以右侧引脚把标识转 180 度，让文字朝外。
+const flagRot = pin.rot === 0 ? 180 : pin.rot === 180 ? 0 : 90;
+// 只有网络端口靠"导线命名"来显示网络名；电源/地标识自己带文字，
+// 再给导线命名就会在同一处叠出两层字（实测电阻上方出现上下两个 "3V3"）。
+// 反过来如果连导线都不命名，端口就一个字都不显示（v7 实测），所以这里按类型分开处理。
+await eda.sch_PrimitiveWire.create([[pin.x, pin.y, sx, sy]], a.kind === "port" ? a.net : undefined);
 if (a.kind === "power") {
-    await eda.sch_PrimitiveComponent.createNetFlag("Power", a.net, sx, sy, 0, false);
+    await eda.sch_PrimitiveComponent.createNetFlag("Power", a.net, sx, sy, flagRot, false);
 } else if (a.kind === "ground") {
-    await eda.sch_PrimitiveComponent.createNetFlag("Ground", a.net, sx, sy, 0, false);
+    await eda.sch_PrimitiveComponent.createNetFlag("Ground", a.net, sx, sy, flagRot, false);
 } else {
+    // 端口旋转保持与引脚同向：实测对右侧引脚翻 180 度会把文字压进端口图形里（v9 更糟），
+    // 所以这里不动，右侧 SWDIO/SWCLK 的文字重影留在已知问题里。
     await eda.sch_PrimitiveComponent.createNetPort("BI", a.net, sx, sy, pin.rot, false);
 }
 return { net: a.net, pin: pin.n + "/" + pin.name, at: [sx, sy] };
@@ -229,10 +241,12 @@ class Builder:
             "x": x, "y": y,
         })
 
-    def attach_net(self, pid: str, pin: str, net: str, kind: str = "port") -> dict:
+    def attach_net(self, pid: str, pin: str, net: str, kind: str = "port",
+                   length: float = None) -> dict:
         if kind not in NET_KINDS:
             raise GenerateError("网络类型只能是 {0}，收到 {1}".format("/".join(NET_KINDS), kind))
-        args = {"pid": pid, "net": net, "kind": kind, "len": STUB_LENGTH}
+        args = {"pid": pid, "net": net, "kind": kind,
+                "len": STUB_LENGTH if length is None else length}
         if str(pin).isdigit():
             args["pinNumber"] = str(pin)
         else:
@@ -338,9 +352,24 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
     mcu = builder.place("mcu", MINIMAL_MCU_AT[0], MINIMAL_MCU_AT[1])
     steps: List[dict] = [{"step": "place_mcu", "pid": mcu["pid"], "name": mcu["name"]}]
 
+    # 同一条边上的相邻引脚如果外拉长度一样，网络标签的文字会挤在同一行
+    # （实测 VDD_2 与 PA14 两行标签叠成 "SW3V3K"），按同边序号的奇偶把长度交错开。
+    targets = []
     for pin_name, net, kind in MINIMAL_MCU_NETS:
-        pin_no = pick_pin(mcu, pin_name)
-        builder.attach_net(mcu["pid"], pin_no, net, kind)
+        targets.append((pick_pin(mcu, pin_name), pin_name, net, kind))
+
+    by_side = {}
+    for pin_no, pin_name, net, kind in targets:
+        pin_obj = next(p for p in mcu["pins"] if p["n"] == pin_no)
+        by_side.setdefault(pin_obj["rot"], []).append((pin_obj["y"], pin_no))
+    stagger = {}
+    for rot, items in by_side.items():
+        items.sort(key=lambda item: -item[0])          # y 轴向上为正，从上往下排
+        for index, (_, pin_no) in enumerate(items):
+            stagger[pin_no] = STUB_LENGTH + STAGGER_STEP * (index % 2)
+
+    for pin_no, pin_name, net, kind in targets:
+        builder.attach_net(mcu["pid"], pin_no, net, kind, stagger[pin_no])
         steps.append({"step": "mcu_net", "pin": pin_name, "pinNo": pin_no, "net": net})
 
     placed_peripherals = []
