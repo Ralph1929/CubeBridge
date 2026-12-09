@@ -75,15 +75,21 @@ def cmd_minimal(args) -> int:
     try:
         result = build_minimal_system(cli, args.parts, args.friendly, name)
     finally:
+        # 失败也必须收尾：2026-12-09 实测，超时后若不停服务，会话会停在
+        # "createProject 跑到一半"的状态，后续每条 invoke 都排队超时。
         cli.cleanup()
+        cli.stop()
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print("工程 {0}".format(result["projectUuid"]))
+        if result.get("projectFriendly") and result["projectFriendly"] != args.friendly:
+            print("注意：显示名撞车，实际用了 {0}".format(result["projectFriendly"]))
         print("器件 {0} 个，步骤 {1} 步".format(len(result["peripherals"]) + 1, len(result["steps"])))
-        print("ERC 违规 {0} 条，类型 {1}"
-              .format(result["erc"]["count"], ",".join(result["erc"]["types"]) or "无"))
+        counts = result["erc"].get("counts") or {}
+        detail = "，".join("{0} {1}".format(k, v) for k, v in sorted(counts.items())) or "无"
+        print("ERC 违规 {0} 条（{1}）".format(result["erc"]["count"], detail))
         for net, pins in sorted(result["nets"].items()):
             print("网络 {0:<9} {1} 脚  {2}".format(net, len(pins), " ".join(pins)))
         if result["mismatches"]:
@@ -92,7 +98,6 @@ def cmd_minimal(args) -> int:
                       .format(item["net"], item["expected"], item["actual"]))
         print("网表对账：{0}".format("通过" if result["ok"] else "失败"))
 
-    cli.stop()
     return 0 if result["ok"] else 1
 
 

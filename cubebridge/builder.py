@@ -18,6 +18,7 @@
 """
 
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List
@@ -79,8 +80,9 @@ class Parts:
 JS_CREATE_PROJECT = """
 const a = __CLI__.args;
 const uuid = await eda.dmt_Project.createProject(a.friendly, a.name, undefined, undefined, a.desc, undefined, "eprj3");
-if (!uuid) throw new Error("createProject 返回空");
-return { uuid: uuid };
+// 返回空不是异常：2026-12-09 实测工程显示名重复时 createProject 静默返回 undefined，
+// 不抛错也不提示，交给 Python 侧换名重试，别在这里直接 fail 掉。
+return { uuid: uuid || null, friendly: a.friendly };
 """
 
 JS_NEW_PAGE = """
@@ -160,7 +162,10 @@ JS_ERC = """
 await eda.sch_Document.waitForAllDocsConsistent();
 const v = await eda.sch_Drc.check(true, false, true);
 const arr = Array.isArray(v) ? v : [v];
-return { count: arr.length, types: arr.map(function (x) { return x && x.type; }) };
+const all = arr.map(function (x) { return (x && x.type) || "unknown"; });
+const counts = {};
+all.forEach(function (t) { counts[t] = (counts[t] || 0) + 1; });
+return { count: arr.length, types: Object.keys(counts), counts: counts };
 """
 
 JS_NETLIST = """
@@ -188,11 +193,27 @@ class Builder:
     def __init__(self, cli: EdaCli):
         self.cli = cli
         self.parts = None
+        self.last_friendly = None
 
     def create_project(self, friendly: str, name: str, desc: str = "") -> str:
-        value = self.cli.invoke(JS_CREATE_PROJECT,
-                                {"friendly": friendly, "name": name, "desc": desc})
-        return value["uuid"]
+        """建工程，显示名撞车时自动换名重试一次。
+
+        2026-12-09 回归测试发现：已存在同名工程时 createProject 返回 undefined，
+        既不报错也不给重复提示，调用方会误以为 CLI 挂了。这里换名重试，
+        并把实际使用的显示名记在 last_friendly，便于日志里对得上。
+        """
+        actual = friendly
+        for attempt in (1, 2):
+            value = self.cli.invoke(JS_CREATE_PROJECT,
+                                    {"friendly": actual, "name": name, "desc": desc})
+            uuid = value.get("uuid")
+            if uuid:
+                self.last_friendly = actual
+                return uuid
+            if attempt == 1:
+                actual = "{0} {1}".format(friendly, int(time.time()))
+        raise GenerateError("createProject 连续两次返回空，工程名 {0} 可能被占用：{1}"
+                            .format(friendly, name))
 
     def new_page(self, project_uuid: str) -> dict:
         return self.cli.invoke(JS_NEW_PAGE, {"uuid": project_uuid})
@@ -340,6 +361,7 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
 
     return {
         "projectUuid": project_uuid,
+        "projectFriendly": builder.last_friendly or friendly,
         "page": page,
         "mcu": mcu,
         "peripherals": placed_peripherals,
