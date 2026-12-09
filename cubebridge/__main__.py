@@ -6,6 +6,7 @@
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from .errors import CubebridgeError
@@ -13,6 +14,7 @@ from .ioc_parser import parse_ioc
 from .pinmap import PinMap
 
 DEFAULT_PINMAP = Path(__file__).resolve().parent.parent / "data" / "pinmap_f103c8t6_lqfp48.json"
+DEFAULT_PARTS = Path(__file__).resolve().parent.parent / "data" / "parts_f103c8t6.json"
 
 
 def _print_issues(issues) -> None:
@@ -63,6 +65,37 @@ def cmd_check(args) -> int:
     return 1 if errors else 0
 
 
+def cmd_minimal(args) -> int:
+    """生成最小系统页，跑 ERC 与网表对账。"""
+    from .builder import build_minimal_system
+    from .eda_cli import EdaCli
+
+    name = args.name or "cubebridge-minimal-{0}".format(int(time.time()))
+    cli = EdaCli(exe_path=args.eda, timeout_ms=args.timeout)
+    try:
+        result = build_minimal_system(cli, args.parts, args.friendly, name)
+    finally:
+        cli.cleanup()
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("工程 {0}".format(result["projectUuid"]))
+        print("器件 {0} 个，步骤 {1} 步".format(len(result["peripherals"]) + 1, len(result["steps"])))
+        print("ERC 违规 {0} 条，类型 {1}"
+              .format(result["erc"]["count"], ",".join(result["erc"]["types"]) or "无"))
+        for net, pins in sorted(result["nets"].items()):
+            print("网络 {0:<9} {1} 脚  {2}".format(net, len(pins), " ".join(pins)))
+        if result["mismatches"]:
+            for item in result["mismatches"]:
+                print("对不上：{0} 期望 {1} 脚，实测 {2} 脚"
+                      .format(item["net"], item["expected"], item["actual"]))
+        print("网表对账：{0}".format("通过" if result["ok"] else "失败"))
+
+    cli.stop()
+    return 0 if result["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """装配命令行参数。"""
     parser = argparse.ArgumentParser(prog="cubebridge", description="CubeMX .ioc → 立创EDA 协同工具")
@@ -77,6 +110,15 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--pinmap", default=str(DEFAULT_PINMAP), help="映射表 JSON 路径")
         item.add_argument("--json", action="store_true", help="以 JSON 输出")
         item.set_defaults(handler=handler)
+
+    minimal = sub.add_parser("minimal", help="生成 F103C8T6 最小系统原理图并做网表对账")
+    minimal.add_argument("--eda", default=None, help="lceda-pro.exe 路径，缺省自动探测")
+    minimal.add_argument("--parts", default=str(DEFAULT_PARTS), help="器件注册表 JSON 路径")
+    minimal.add_argument("--friendly", default="CubeBridge 最小系统", help="工程友好名")
+    minimal.add_argument("--name", default=None, help="工程名（字母数字中划线），缺省按时间戳生成")
+    minimal.add_argument("--timeout", type=int, default=180000, help="单条命令超时毫秒")
+    minimal.add_argument("--json", action="store_true", help="以 JSON 输出")
+    minimal.set_defaults(handler=cmd_minimal)
     return parser
 
 

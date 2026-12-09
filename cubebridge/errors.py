@@ -15,3 +15,11 @@ class IocFormatError(CubebridgeError):
 
 class PinmapError(CubebridgeError):
     """引脚映射表数据本身有问题，或契约与映射表断言失败。"""
+
+
+class EdaCliError(CubebridgeError):
+    """EDA 命令行调用失败：找不到主程序、命令超时、返回 ok:false。"""
+
+
+class GenerateError(CubebridgeError):
+    """生成原理图失败：器件搜不到、坐标算错、网表对不上。"""

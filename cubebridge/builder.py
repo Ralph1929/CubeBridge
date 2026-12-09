@@ -1,0 +1,353 @@
+"""原理图生成器：把"要放哪些器件、每只脚接哪个网络"翻译成立创 EDA 的图元操作。
+
+设计取舍说明：
+    连线不用长线走线，而是"引脚外拉一小段 + 网络端口/电源标识"。
+    原因是 2026-12-09 实测发现导线会在同高度横穿别列引脚时自动生成连接点，
+    长走线极易误连；用网络名连接则与几何位置无关，生成结果可预测、可对账。
+
+对外接口：
+    Parts.load(path) -> Parts
+    Builder(cli)                     # cli 是 EdaCli
+    Builder.create_project(name, desc) -> str
+    Builder.new_page(project_uuid) -> dict
+    Builder.place(part_key, x, y) -> dict
+    Builder.attach_net(pid, pin, net, kind) -> dict
+    Builder.erc() -> dict
+    Builder.netlist() -> dict
+    build_minimal_system(cli, project_name) -> dict
+"""
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List
+
+from .eda_cli import EdaCli
+from .errors import GenerateError
+from .pinmap import normalize_symbol_pin_name
+
+#: 引脚外拉段长度（10mil 为单位），够放一个端口的图形，又不至于撞到隔壁器件
+STUB_LENGTH = 30
+
+#: 网络类型到标识形式的对应
+NET_KINDS = ("power", "ground", "port")
+
+
+@dataclass
+class PartSpec:
+    """器件注册表里的一条：C 号 + 期望的器件名与封装，用于二次校验。"""
+
+    key: str
+    cnum: str
+    expect_name: str = ""
+    expect_footprint: str = ""
+
+
+class Parts:
+    """器件注册表。数据外置，代码里不写死 C 号。"""
+
+    def __init__(self, parts: Dict[str, PartSpec], chip: str):
+        self.parts = parts
+        self.chip = chip
+
+    @classmethod
+    def load(cls, path) -> "Parts":
+        source = Path(path)
+        if not source.is_file():
+            raise GenerateError("找不到器件注册表：{0}".format(source))
+        data = json.loads(source.read_text(encoding="utf-8"))
+        parts = {}
+        for key, item in data.get("parts", {}).items():
+            cnum = item.get("cnum", "")
+            if not cnum.startswith("C") or not cnum[1:].isdigit():
+                raise GenerateError("{0} 的 C 号不合法：{1}".format(key, cnum))
+            parts[key] = PartSpec(key=key, cnum=cnum,
+                                  expect_name=item.get("expect_name", ""),
+                                  expect_footprint=item.get("expect_footprint", ""))
+        return cls(parts=parts, chip=data.get("chip", ""))
+
+    def get(self, key: str) -> PartSpec:
+        if key not in self.parts:
+            raise GenerateError("注册表里没有器件 {0}".format(key))
+        return self.parts[key]
+
+
+# ---------------------------------------------------------------------------
+# JS 源码模板：每段都是"函数体"，参数从 __CLI__.args 取
+# ---------------------------------------------------------------------------
+
+JS_CREATE_PROJECT = """
+const a = __CLI__.args;
+const uuid = await eda.dmt_Project.createProject(a.friendly, a.name, undefined, undefined, a.desc, undefined, "eprj3");
+if (!uuid) throw new Error("createProject 返回空");
+return { uuid: uuid };
+"""
+
+JS_NEW_PAGE = """
+const a = __CLI__.args;
+const opened = await eda.dmt_Project.openProject(a.uuid);
+if (!opened) throw new Error("openProject 返回 false");
+const ready = await eda.dmt_Project.waitForReady(a.uuid, 60000);
+const sch = await eda.dmt_Schematic.createSchematic();
+if (!sch) throw new Error("createSchematic 返回空，工程未成为当前工程？");
+const info = await eda.dmt_Schematic.getSchematicInfo(sch);
+if (!info || !info.page || !info.page.length) throw new Error("原理图没有页面");
+const page = info.page[0].uuid;
+const tab = await eda.dmt_EditorControl.openDocument(page);
+await eda.dmt_EditorControl.waitForDocumentReady(tab);
+return { schematic: sch, page: page, ready: ready };
+"""
+
+JS_PLACE = """
+const a = __CLI__.args;
+const hits = await eda.lib_Device.search(a.key, undefined, undefined, undefined, 20, 1);
+if (!hits || !hits.length) throw new Error("搜不到器件：" + a.key);
+const dev = hits.find(function (h) { return String(h.supplierId) === a.cnum; });
+if (!dev) throw new Error("库里没有 C 号 " + a.cnum + "，搜 " + a.key + " 得 " + hits.length + " 条");
+if (a.expectName && String(dev.name) !== a.expectName) {
+    throw new Error("器件名不符：库 " + dev.name + " vs 期望 " + a.expectName);
+}
+const comp = await eda.sch_PrimitiveComponent.create(dev, a.x, a.y);
+const pid = String(await comp.primitiveId);
+const pins = [];
+const list = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(pid);
+for (const p of list) {
+    pins.push({
+        n: String(await p.pinNumber),
+        name: String(await p.pinName),
+        x: await p.x,
+        y: await p.y,
+        rot: await p.rotation
+    });
+}
+return { pid: pid, name: dev.name, cnum: dev.supplierId, footprint: dev.footprintName, pins: pins };
+"""
+
+JS_ATTACH_NET = """
+const a = __CLI__.args;
+const list = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(a.pid);
+const pins = [];
+for (const p of list) {
+    pins.push({
+        n: String(await p.pinNumber),
+        name: String(await p.pinName),
+        x: await p.x,
+        y: await p.y,
+        rot: await p.rotation
+    });
+}
+const pin = a.pinNumber
+    ? pins.find(function (p) { return p.n === String(a.pinNumber); })
+    : pins.find(function (p) { return p.name === a.pinName; });
+if (!pin) throw new Error("器件 " + a.pid + " 上找不到引脚 " + (a.pinName || a.pinNumber));
+
+const dir = pin.rot === 180 ? [-1, 0] : pin.rot === 0 ? [1, 0] : pin.rot === 90 ? [0, 1] : [0, -1];
+const sx = pin.x + dir[0] * a.len;
+const sy = pin.y + dir[1] * a.len;
+
+await eda.sch_PrimitiveWire.create([[pin.x, pin.y, sx, sy]], a.net);
+if (a.kind === "power") {
+    await eda.sch_PrimitiveComponent.createNetFlag("Power", a.net, sx, sy, 0, false);
+} else if (a.kind === "ground") {
+    await eda.sch_PrimitiveComponent.createNetFlag("Ground", a.net, sx, sy, 0, false);
+} else {
+    await eda.sch_PrimitiveComponent.createNetPort("BI", a.net, sx, sy, pin.rot, false);
+}
+return { net: a.net, pin: pin.n + "/" + pin.name, at: [sx, sy] };
+"""
+
+JS_ERC = """
+await eda.sch_Document.waitForAllDocsConsistent();
+const v = await eda.sch_Drc.check(true, false, true);
+const arr = Array.isArray(v) ? v : [v];
+return { count: arr.length, types: arr.map(function (x) { return x && x.type; }) };
+"""
+
+JS_NETLIST = """
+await eda.sch_Document.waitForAllDocsConsistent();
+const text = await eda.sch_Netlist.getNetlist("PADS");
+if (!text) throw new Error("网表为空");
+const lines = String(text).split(/\\r?\\n/);
+const signals = [];
+let cur = null;
+for (const ln of lines) {
+    if (/^\\*SIGNAL\\*\\s+/.test(ln)) {
+        cur = { net: ln.replace(/^\\*SIGNAL\\*\\s+/, "").trim(), pins: [] };
+        signals.push(cur);
+    } else if (cur && ln.trim() && ln.charAt(0) !== "*") {
+        cur.pins = cur.pins.concat(ln.trim().split(/\\s+/));
+    }
+}
+return { signals: signals, raw: String(text).slice(0, 4000) };
+"""
+
+
+class Builder:
+    """把生成动作按顺序打到当前会话的当前页上。"""
+
+    def __init__(self, cli: EdaCli):
+        self.cli = cli
+        self.parts = None
+
+    def create_project(self, friendly: str, name: str, desc: str = "") -> str:
+        value = self.cli.invoke(JS_CREATE_PROJECT,
+                                {"friendly": friendly, "name": name, "desc": desc})
+        return value["uuid"]
+
+    def new_page(self, project_uuid: str) -> dict:
+        return self.cli.invoke(JS_NEW_PAGE, {"uuid": project_uuid})
+
+    def place(self, key: str, x: float, y: float) -> dict:
+        if self.parts is None:
+            raise GenerateError("没加载器件注册表")
+        spec = self.parts.get(key)
+        return self.cli.invoke(JS_PLACE, {
+            "key": spec.expect_name or spec.cnum,
+            "cnum": spec.cnum,
+            "expectName": spec.expect_name,
+            "x": x, "y": y,
+        })
+
+    def attach_net(self, pid: str, pin: str, net: str, kind: str = "port") -> dict:
+        if kind not in NET_KINDS:
+            raise GenerateError("网络类型只能是 {0}，收到 {1}".format("/".join(NET_KINDS), kind))
+        args = {"pid": pid, "net": net, "kind": kind, "len": STUB_LENGTH}
+        if str(pin).isdigit():
+            args["pinNumber"] = str(pin)
+        else:
+            args["pinName"] = str(pin)
+        return self.cli.invoke(JS_ATTACH_NET, args)
+
+    def erc(self) -> dict:
+        return self.cli.invoke(JS_ERC)
+
+    def netlist(self) -> dict:
+        return self.cli.invoke(JS_NETLIST)
+
+
+def pick_pin(placed: dict, wanted: str) -> str:
+    """在器件引脚里按规范化脚名找引脚号；找不到抛异常，不猜。"""
+    for pin in placed["pins"]:
+        if normalize_symbol_pin_name(pin["name"]) == wanted.upper():
+            return pin["n"]
+    names = ", ".join("{0}({1})".format(p["name"], p["n"]) for p in placed["pins"])
+    raise GenerateError("器件 {0} 上找不到 {1}；实际引脚：{2}"
+                        .format(placed["name"], wanted, names))
+
+
+#: 最小系统要接的网络：脚名 → (网络名, 网络类型)
+MINIMAL_MCU_NETS = (
+    ("VBAT", "3V3", "power"),
+    ("VDD_1", "3V3", "power"),
+    ("VDD_2", "3V3", "power"),
+    ("VDD_3", "3V3", "power"),
+    ("VSS_1", "GND", "ground"),
+    ("VSS_2", "GND", "ground"),
+    ("VSS_3", "GND", "ground"),
+    ("NRST", "NRST", "port"),
+    ("BOOT0", "BOOT0", "port"),
+    ("PD0", "OSC_IN", "port"),
+    ("PD1", "OSC_OUT", "port"),
+    ("PA13", "SWDIO", "port"),
+    ("PA14", "SWCLK", "port"),
+)
+
+#: 外围件布局：器件键 → (槽位 x, 槽位 y)
+MINIMAL_LAYOUT = (
+    ("res_10k", -400, 0),      # NRST 上拉
+    ("res_10k", -400, -120),   # BOOT0 下拉
+    ("cap_100n", -400, 160),   # 去耦 1
+    ("cap_100n", -400, 260),   # 去耦 2
+    ("xtal_8m", 420, 200),     # 8MHz 晶振
+    ("cap_22p", 640, 200),     # OSC_IN 负载电容
+    ("cap_22p", 640, 300),     # OSC_OUT 负载电容
+)
+
+#: 外围件两端接什么：器件键 → (1 脚网络, 2 脚网络)
+MINIMAL_PERIPHERAL_NETS = {
+    "res_10k@-400,0": ("NRST", "3V3"),
+    "res_10k@-400,-120": ("BOOT0", "GND"),
+    "cap_100n@-400,160": ("3V3", "GND"),
+    "cap_100n@-400,260": ("3V3", "GND"),
+    "xtal_8m@420,200": ("OSC_IN", "OSC_OUT"),
+    "cap_22p@640,200": ("OSC_IN", "GND"),
+    "cap_22p@640,300": ("OSC_OUT", "GND"),
+}
+
+#: 每个网络应有的引脚数，用来对账网表；数量来自上面三张表逐条相加，不是估的
+MINIMAL_EXPECTED_PIN_COUNT = {
+    "3V3": 7,      # VBAT/VDD_1/VDD_2/VDD_3 + NRST 上拉一端 + 两只去耦各一端
+    "GND": 8,      # VSS_1/2/3 + BOOT0 下拉一端 + 两只去耦一端 + 两只负载电容一端
+    "NRST": 2,     # MCU NRST + 上拉电阻
+    "BOOT0": 2,    # MCU BOOT0 + 下拉电阻
+    "OSC_IN": 3,   # PD0 + 晶振 1 脚 + 负载电容
+    "OSC_OUT": 3,  # PD1 + 晶振 2 脚 + 负载电容
+    "SWDIO": 1,
+    "SWCLK": 1,
+}
+
+
+def net_kind_of(net: str) -> str:
+    """按网络名决定用电源标识、地标识还是普通端口。"""
+    if net == "3V3":
+        return "power"
+    if net == "GND":
+        return "ground"
+    return "port"
+
+
+def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> dict:
+    """生成 F103C8T6 最小系统页：电源、地、复位、BOOT0、晶振、SWD 引出。
+
+    返回的是"生成事实"，包括工程 uuid、页面 uuid、每步结果与网表对账结论。
+    """
+    builder = Builder(cli)
+    builder.parts = Parts.load(parts_path)
+
+    project_uuid = builder.create_project(friendly, name, "CubeBridge 最小系统模板")
+    page = builder.new_page(project_uuid)
+
+    mcu = builder.place("mcu", 0, 0)
+    steps: List[dict] = [{"step": "place_mcu", "pid": mcu["pid"], "name": mcu["name"]}]
+
+    for pin_name, net, kind in MINIMAL_MCU_NETS:
+        pin_no = pick_pin(mcu, pin_name)
+        builder.attach_net(mcu["pid"], pin_no, net, kind)
+        steps.append({"step": "mcu_net", "pin": pin_name, "pinNo": pin_no, "net": net})
+
+    placed_peripherals = []
+    for key, x, y in MINIMAL_LAYOUT:
+        placed = builder.place(key, x, y)
+        placed_peripherals.append({"key": key, "x": x, "y": y, "pid": placed["pid"], "name": placed["name"]})
+        slot = "{0}@{1},{2}".format(key, x, y)
+        nets = MINIMAL_PERIPHERAL_NETS[slot]
+        for index, net in enumerate(nets, start=1):
+            builder.attach_net(placed["pid"], str(index), net, net_kind_of(net))
+        steps.append({"step": "peripheral", "key": key, "pid": placed["pid"], "nets": list(nets)})
+
+    erc = builder.erc()
+    netlist = builder.netlist()
+
+    actual = {}
+    for signal in netlist["signals"]:
+        actual[signal["net"]] = len(signal["pins"])
+
+    mismatches = []
+    for net, expected in MINIMAL_EXPECTED_PIN_COUNT.items():
+        got = actual.get(net)
+        if got != expected:
+            mismatches.append({"net": net, "expected": expected, "actual": got})
+
+    return {
+        "projectUuid": project_uuid,
+        "page": page,
+        "mcu": mcu,
+        "peripherals": placed_peripherals,
+        "steps": steps,
+        "erc": erc,
+        "nets": {s["net"]: s["pins"] for s in netlist["signals"]},
+        "netPinCount": actual,
+        "expectedPinCount": MINIMAL_EXPECTED_PIN_COUNT,
+        "mismatches": mismatches,
+        "ok": not mismatches,
+    }

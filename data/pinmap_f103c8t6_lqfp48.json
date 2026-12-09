@@ -2,8 +2,8 @@
   "chip": "STM32F103C8T6",
   "package": "LQFP48",
   "source": "STM32F103x8/xB 数据手册 LQFP48 引脚定义（Table 4 引脚与复用功能），按封装脚号手工录入，非全表：signals 只收本项目五种外设可能用到的复用功能",
-  "symbol_pin_source": "assumed_packaging_pin",
-  "note": "symbol_pin 初值按封装脚号填，标记为 assumed；等 4.1.70+ 装好、打开立创符号库核实真实编号后改为 verified，只改这一个字段，不动结构。",
+  "symbol_pin_source": "verified_eda_symbol",
+  "note": "2026-12-09 用 EDA 4.1.126 实测核实：立创符号 STM32F103C8T6（C8734）共 48 脚，pinNumber 即封装脚号，PA5 的 pinNumber 为 15，与数据手册一致，故 symbol_pin_source 由 assumed 改为 verified。注意符号里部分 pinName 带后缀（PC13-TAMPER-RTC、PC14-OSC32_IN），匹配时须按 '-' 截断后比对，见 pinmap.normalize_symbol_pin_name。",
   "pins": [
     {"symbol_pin": 1, "name": "VBAT", "kind": "power", "signals": []},
     {"symbol_pin": 2, "name": "PC13", "kind": "io", "signals": ["TAMPER-RTC"]},

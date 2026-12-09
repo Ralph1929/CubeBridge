@@ -26,6 +26,22 @@ GENERIC_GPIO_SIGNALS = ("GPIO_Input", "GPIO_Output", "GPIO_Analog")
 VALID_SYMBOL_PIN_RANGE = (1, 48)
 VALID_KINDS = ("power", "io", "reset", "boot")
 
+#: 立创符号的 pinName 会带功能后缀，如 PC13-TAMPER-RTC、PC14-OSC32_IN，按此分隔符截断
+PIN_NAME_SUFFIX_SEPARATOR = "-"
+
+
+def normalize_symbol_pin_name(raw_name: str) -> str:
+    """把立创符号里的引脚名规范化成数据手册脚名。
+
+    2026-12-09 实测：STM32F103C8T6 符号里 PC13 的 pinName 是 "PC13-TAMPER-RTC"，
+    PC14 是 "PC14-OSC32_IN"。不截断就永远匹配不上映射表里的 "PC13"。
+    """
+    if not raw_name:
+        return ""
+    head = str(raw_name).split(PIN_NAME_SUFFIX_SEPARATOR, 1)[0]
+    return head.strip().upper()
+
+
 
 @dataclass
 class PinDef:
@@ -115,6 +131,63 @@ class PinMap:
         if pin is None:
             raise PinmapError("映射表里没有 {0}".format(name))
         return pin.symbol_pin
+
+    def lookup_symbol_pin(self, raw_name: str) -> PinDef:
+        """按立创符号里的原始引脚名查定义，自动截掉功能后缀。"""
+        name = normalize_symbol_pin_name(raw_name)
+        pin = self.pins.get(name)
+        if pin is None:
+            raise PinmapError("符号脚 {0}（规范化后 {1}）在映射表里查不到"
+                              .format(raw_name, name))
+        return pin
+
+    def verify_against_symbol(self, symbol_pins) -> List[Issue]:
+        """拿真实符号的引脚清单反向核对映射表。
+
+        symbol_pins 形如 [{"pinNumber": "15", "pinName": "PA5"}, ...]，
+        取自 EDA 的 getAllPinsByPrimitiveId。三类问题都要报：
+        脚号与映射表不一致、映射表有而符号没有、符号有而映射表没有。
+        """
+        issues: List[Issue] = []
+        seen: Dict[str, str] = {}
+
+        for raw in symbol_pins:
+            raw_name = str(raw.get("pinName", ""))
+            name = normalize_symbol_pin_name(raw_name)
+            if not name:
+                continue
+            if name in seen:
+                issues.append(Issue("error", "SYMBOL_PIN_DUPLICATED",
+                                    "符号里有两个引脚都叫 {0}".format(name), pin=name))
+                continue
+            seen[name] = name
+
+            pin_def = self.pins.get(name)
+            if pin_def is None:
+                issues.append(Issue("warning", "SYMBOL_PIN_UNMAPPED",
+                                    "符号脚 {0}（原样 {1}）在映射表里没有条目"
+                                    .format(name, raw_name), pin=name))
+                continue
+
+            try:
+                actual = int(str(raw.get("pinNumber", "")).strip())
+            except ValueError:
+                issues.append(Issue("error", "SYMBOL_PIN_NUMBER_INVALID",
+                                    "符号脚 {0} 的 pinNumber 不是整数：{1}"
+                                    .format(name, raw.get("pinNumber")), pin=name))
+                continue
+
+            if actual != pin_def.symbol_pin:
+                issues.append(Issue("error", "SYMBOL_PIN_MISMATCH",
+                                    "符号脚 {0} 实际是 {1} 号，映射表写的是 {2} 号"
+                                    .format(name, actual, pin_def.symbol_pin), pin=name))
+
+        for name in sorted(self.pins):
+            if name not in seen:
+                issues.append(Issue("warning", "PINMAP_ENTRY_ABSENT_IN_SYMBOL",
+                                    "映射表有 {0}，符号里找不到同名脚".format(name), pin=name))
+        return issues
+
 
     def check(self, contract: Contract) -> List[Issue]:
         """对契约做三重断言，返回全部问题而不是遇到第一个就返回。"""
