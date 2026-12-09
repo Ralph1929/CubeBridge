@@ -27,6 +27,12 @@ python -m unittest discover -s tests -t .                   # 跑测试
 
 `export_schematic.py` 用来"看图"：挂载磁盘上现成的 `.eprj3`，导出 PNG（默认 3000×2120）或 SVG（`--type SVG`）。PNG 宽度别超过 3000，再大渲染会慢到超时。
 
+## 在嘉立创EDA里怎么看、怎么用
+
+图文步骤（打开工程、读图、检查DRC、导出网表、转PCB、出BOM）在 `docs/嘉立创EDA-使用说明.html`，配的截图是软件实拍，存在 `docs/eda/`。当前可用的工程是 `C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v8\CubeBridge 最小系统-v8.eprj3`，导出图在 `docs/render/minimal-system-v8.png`。
+
+想驱动界面或取图，`tools/cdp.js` 走 `--remote-debugging-port=9222` 的 CDP 通道直接操作渲染进程（`node tools/cdp.js shot/eval/clk/dbl/wheel` 五个动作），`tools/ui_click.ps1` 是窗口级截图与点击的备用手段。
+
 退出码：0 通过，1 有 error 级问题或网表对不上，2 参数或文件错误。
 
 ## 版面坐标约束（踩过才知道）
