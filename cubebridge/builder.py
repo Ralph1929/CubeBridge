@@ -424,3 +424,76 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
         "mismatches": mismatches,
         "ok": not mismatches,
     }
+
+
+def extra_nets_from_contract(contract) -> list:
+    """从 .ioc 契约里提取需要额外引出的信号。
+
+    最小系统模板自己已经接了电源、地、NRST、BOOT0、晶振、SWD 这些网络，
+    这里只取真正来自 CubeMX 用户配置、且还没被模板覆盖的信号。
+    命名规则：有 User Label 的 GPIO 用 Label，其它用信号名（如 USART1_TX）。
+
+    返回 [(脚名, 网络名), ...]，按脚名排序保证生成结果可复现。
+    """
+    template_pins = {pin for pin, _, _ in MINIMAL_MCU_NETS}
+    template_nets = {net for _, net, _ in MINIMAL_MCU_NETS}
+    extras = []
+    for name, entry in contract.configured_pins().items():
+        if name in template_pins:
+            continue  # 模板已接，不重复挂
+        label = (entry.label or "").strip()
+        signal = entry.signal or ""
+        is_gpio = signal.startswith("GPIO_")
+        if is_gpio and not label:
+            continue  # 没起名的普通 GPIO 不引出，避免满屏 GPIO_Output / $1N..
+        net = label or signal
+        if not net or net in template_nets:
+            continue
+        extras.append((name, net))
+    return sorted(extras)
+
+
+def build_from_ioc(cli: EdaCli, contract, parts_path, friendly: str, name: str,
+                   ioc_source: str = "") -> dict:
+    """按 .ioc 契约生成原理图：先铺最小系统模板，再补用户配置的信号端口。
+
+    这是赛事"真实接入 .eprj3 工程数据"的主路径：输入是 CubeMX 的 .ioc，
+    输出是 EDA 里新建的 .eprj3 工程、DRC 结果和 PADS 网表逐网络对账。
+    """
+    result = build_minimal_system(cli, parts_path, friendly, name)
+    extras = extra_nets_from_contract(contract)
+    result["iocSource"] = ioc_source
+    result["extraNets"] = extras
+
+    if not extras:
+        return result
+
+    # 复用已建好的工程与页面，找到 MCU 器件再补挂端口
+    builder = Builder(cli)
+    builder.parts = Parts.load(parts_path)
+    mcu_pid = result["mcu"]["pid"]
+    for pin_name, net in extras:
+        pin_no = pick_pin(result["mcu"], pin_name)
+        builder.attach_net(mcu_pid, pin_no, net, net_kind_of(net), STUB_LENGTH)
+        result["steps"].append({"step": "ioc_signal", "pin": pin_name,
+                                "pinNo": pin_no, "net": net})
+
+    # 补挂后重新跑 DRC 与网表，保证对账结论反映最终画布
+    erc = builder.erc()
+    netlist = builder.netlist()
+    result["erc"] = erc
+    result["nets"] = {s["net"]: s["pins"] for s in netlist["signals"]}
+    actual = {s["net"]: len(s["pins"]) for s in netlist["signals"]}
+    result["netPinCount"] = actual
+
+    mismatches = []
+    for net in result["expectedPinCount"]:
+        if actual.get(net) != result["expectedPinCount"][net]:
+            mismatches.append({"net": net, "expected": result["expectedPinCount"][net],
+                               "actual": actual.get(net)})
+    for _, net in extras:
+        if net not in actual:
+            mismatches.append({"net": net, "expected": 1, "actual": None})
+    result["mismatches"] = mismatches
+    result["ok"] = not mismatches
+    return result

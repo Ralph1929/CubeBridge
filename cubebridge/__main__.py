@@ -101,6 +101,43 @@ def cmd_minimal(args) -> int:
     return 0 if result["ok"] else 1
 
 
+def cmd_generate(args) -> int:
+    """按 .ioc 契约生成原理图：赛事主路径，读 CubeMX 配置并落进 .eprj3 工程。"""
+    from .builder import build_from_ioc
+    from .eda_cli import EdaCli
+
+    contract, issues = parse_ioc(args.ioc)
+    errors = [item for item in issues if item.level == "error"]
+    if errors:
+        _print_issues(errors)
+        return 1
+
+    name = args.name or "cubebridge-{0}".format(int(time.time()))
+    cli = EdaCli(exe_path=args.eda, timeout_ms=args.timeout)
+    try:
+        result = build_from_ioc(cli, contract, args.parts, args.friendly, name,
+                                ioc_source=args.ioc)
+    finally:
+        cli.cleanup()
+        cli.stop()
+
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("来源 .ioc：{0}".format(args.ioc))
+        print("工程 UUID：{0}".format(result["projectUuid"]))
+        print("额外信号：{0}".format(
+            "、".join("{0}→{1}".format(p, n) for p, n in result["extraNets"]) or "无"))
+        print("器件 {0} 个，步骤 {1} 步".format(
+            len(result["peripherals"]) + 1, len(result["steps"])))
+        print("网表对账：{0}（{1} 个网络）".format(
+            "通过" if result["ok"] else "失败", len(result["nets"])))
+        for item in result["mismatches"]:
+            print("对不上：{0} 期望 {1} 脚，实测 {2} 脚"
+                  .format(item["net"], item["expected"], item["actual"]))
+    return 0 if result["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """装配命令行参数。"""
     parser = argparse.ArgumentParser(prog="cubebridge", description="CubeMX .ioc → 立创EDA 协同工具")
@@ -124,6 +161,16 @@ def build_parser() -> argparse.ArgumentParser:
     minimal.add_argument("--timeout", type=int, default=180000, help="单条命令超时毫秒")
     minimal.add_argument("--json", action="store_true", help="以 JSON 输出")
     minimal.set_defaults(handler=cmd_minimal)
+
+    generate = sub.add_parser("generate", help="按 .ioc 生成原理图（赛事主路径）")
+    generate.add_argument("ioc", help="STM32CubeMX 存出的 .ioc 路径")
+    generate.add_argument("--eda", default=None, help="lceda-pro.exe 路径，缺省自动探测")
+    generate.add_argument("--parts", default=str(DEFAULT_PARTS), help="器件注册表 JSON 路径")
+    generate.add_argument("--friendly", default="CubeBridge 最小系统", help="工程友好名")
+    generate.add_argument("--name", default=None, help="工程名，缺省按时间戳生成")
+    generate.add_argument("--timeout", type=int, default=180000, help="单条命令超时毫秒")
+    generate.add_argument("--json", action="store_true", help="以 JSON 输出")
+    generate.set_defaults(handler=cmd_generate)
     return parser
 
 

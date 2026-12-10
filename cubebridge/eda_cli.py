@@ -19,11 +19,18 @@ from pathlib import Path
 
 from .errors import EdaCliError
 
-#: 本机常见安装位置，按顺序找
+#: 跨机器可用的探测来源。顺序：环境变量 > PATH > 常见安装位置。
+#: 不写死任何一台机器的盘符——赛事要求作品在别人机器上也能按说明复现。
+ENV_EXE_VAR = "LCEDA_PRO_EXE"
 DEFAULT_EXE_CANDIDATES = (
-    Path(r"D:\lceda-pro\lceda-pro.exe"),
-    Path(r"C:\Program Files\lceda-pro\lceda-pro.exe"),
+    Path("C:/Program Files/lceda-pro/lceda-pro.exe"),
+    Path("C:/Program Files (x86)/lceda-pro/lceda-pro.exe"),
+    Path("C:/Program Files/easyeda-pro/easyeda-pro.exe"),
+    Path("C:/Program Files/EasyEDA Pro/easyeda-pro.exe"),
 )
+
+#: CLI 能力要求客户端 >= 4.1.70（赛事要求与官方 CLI 文档一致）
+MIN_CLI_VERSION = (4, 1, 70)
 
 #: 命令行里那行 NODE_OPTIONS 警告是 electron 打包版固定输出的噪音，不算错误
 NOISE_MARKERS = ("NODE_OPTION", "ERROR:electron")
@@ -61,18 +68,95 @@ class EdaCli:
 
     @classmethod
     def detect(cls) -> Path:
-        """按候选路径找主程序，找不到就用 where 兜一次底。"""
+        """跨机器找主程序：环境变量 > PATH > 常见安装位置 > 用户目录。
+
+        四条路都找不到才报错，并且把每条查找途径写进错误信息，便于别人
+        按说明把客户端装好或设好环境变量后重试。
+        """
+        # 1) 显式指定最优先，便于非标准安装位置
+        env_path = os.environ.get(ENV_EXE_VAR, "").strip().strip('"')
+        if env_path:
+            candidate = Path(env_path)
+            if candidate.is_file():
+                return candidate
+
+        # 2) PATH：国内版 lceda-pro，国际版 easyeda-pro
+        for exe_name in ("lceda-pro.exe", "easyeda-pro.exe",
+                         "lceda-pro", "easyeda-pro"):
+            found = subprocess.run(["where", exe_name], capture_output=True,
+                                   text=True, encoding="utf-8", errors="ignore")
+            for line in (found.stdout or "").splitlines():
+                path = Path(line.strip())
+                if path.is_file():
+                    return path
+
+        # 3) 常见安装位置
         for candidate in DEFAULT_EXE_CANDIDATES:
             if candidate.is_file():
                 return candidate
-        found = subprocess.run(["where", "lceda-pro.exe"], capture_output=True,
-                               text=True, encoding="utf-8", errors="ignore")
-        for line in (found.stdout or "").splitlines():
-            path = Path(line.strip())
-            if path.is_file():
-                return path
-        raise EdaCliError("找不到 lceda-pro.exe；已找过 {0}"
-                          .format("、".join(str(p) for p in DEFAULT_EXE_CANDIDATES)))
+
+        # 4) 用户目录下的绿色版（本机实测 D:/lceda-pro 这类属于手动解压）
+        for root in (Path.home(), Path("D:/"), Path("E:/"), Path("F:/")):
+            for name in ("lceda-pro", "easyeda-pro"):
+                candidate = root / name / (name + ".exe")
+                if candidate.is_file():
+                    return candidate
+
+        tried = [ENV_EXE_VAR, "PATH", "常见安装位置", "用户目录与各盘符根目录"]
+        raise EdaCliError(
+            "找不到嘉立创EDA专业版主程序；已找过 {0}。请安装客户端，"
+            "或把可执行文件路径设进环境变量 {1}".format("、".join(tried), ENV_EXE_VAR))
+
+    def check_version(self) -> str:
+        """校验 CLI 版本满足最低要求，返回版本号字符串。
+
+        doctor 不直接给版本，从 exe 的 FileVersion 读；读不到就放行并在
+        返回值里标注 unknown，不因为版本信息缺失而误拦。
+        """
+        version = ""
+        try:
+            import ctypes  # Windows 专有，非 Windows 上读不到就算 unknown
+            from ctypes import wintypes
+
+            class VSFIXEDFILEINFO(ctypes.Structure):
+                _fields_ = [
+                    ("dwSignature", wintypes.DWORD),
+                    ("dwStrucVersion", wintypes.DWORD),
+                    ("dwFileVersionMS", wintypes.DWORD),
+                    ("dwFileVersionLS", wintypes.DWORD),
+                    ("dwProductVersionMS", wintypes.DWORD),
+                    ("dwProductVersionLS", wintypes.DWORD),
+                    ("dwFileFlagsMask", wintypes.DWORD),
+                    ("dwFileFlags", wintypes.DWORD),
+                    ("dwFileOS", wintypes.DWORD),
+                    ("dwFileType", wintypes.DWORD),
+                    ("dwFileSubtype", wintypes.DWORD),
+                    ("dwFileDateMS", wintypes.DWORD),
+                    ("dwFileDateLS", wintypes.DWORD),
+                ]
+
+            size = ctypes.windll.version.GetFileVersionInfoSizeW(str(self.exe_path), None)
+            if size:
+                buffer = ctypes.create_string_buffer(size)
+                ctypes.windll.version.GetFileVersionInfoW(str(self.exe_path), None, size, buffer)
+                info = VSFIXEDFILEINFO()
+                result_ptr = ctypes.c_void_p()
+                result_len = wintypes.UINT()
+                ok = ctypes.windll.version.VerQueryValueW(
+                    buffer, "\\", ctypes.byref(result_ptr), ctypes.byref(result_len))
+                if ok and result_ptr.value:
+                    ctypes.memmove(ctypes.byref(info), result_ptr.value, ctypes.sizeof(info))
+                    major = info.dwFileVersionMS >> 16
+                    minor = info.dwFileVersionMS & 0xFFFF
+                    patch = info.dwFileVersionLS >> 16
+                    version = "{0}.{1}.{2}".format(major, minor, patch)
+                if (major, minor, patch) < MIN_CLI_VERSION:
+                    raise EdaCliError(
+                        "客户端版本 {0} 太低，CLI 需要 >= {1}；请升级嘉立创EDA专业版"
+                        .format(version, ".".join(str(x) for x in MIN_CLI_VERSION)))
+        except (AttributeError, OSError, ValueError):
+            version = "unknown"
+        return version
 
     # 进程调用 -----------------------------------------------------------
 
