@@ -1,76 +1,89 @@
 # CubeBridge
 
-把 STM32CubeMX 的 `.ioc` 当唯一事实源，自动在嘉立创EDA生成可打样的原理图，并用网表与 `main.h` 反向校验引脚。
+把 STM32CubeMX 的 `.ioc` 当唯一事实源，在嘉立创EDA专业版里直接生成 STM32F103C8T6 最小系统原理图，自动跑 DRC 并用网表对账。
 
-第一版只做 STM32F103C8T6 / LQFP48，只做原理图，不做 PCB 布线，不做反向同步。
+交付物是一个 **嘉立创EDA官方扩展包**（`.eext`），运行在 EDA 进程内，调官方 `eda.*` 接口，不需要 Python、不启动外部程序、不依赖某台特定电脑。任何人拿到源码都能用两条命令重新构建出同一个包。
 
-## 当前进度
+## 三分钟上手（拿到包就能用）
 
-工作包 0（环境与可行性验证）**已通过**。2026-12-09 18:22 把专业版 4.1.126 装到 `D:\lceda-pro`（版本信息读自 exe 的 FileVersion），七连试探全部跑通：建工程、搜 C 号、放符号、连线、跑 ERC、导网表。实测明细与踩到的坑写在 `docs/cli-notes.md` 第八、九节。
+1. 打开嘉立创EDA专业版（3.2.0 及以上；本机验证版本 4.1.126）。
+2. 顶部 **高级 → 扩展管理器 → 导入**，选 `dist/cubebridge-minsys_v0.1.2.eext`。
+3. 切到 **已安装**，确认 `CubeBridge · CubeMX 转最小系统` 状态为已启用。
+4. 进扩展详情 → **配置**，勾上 **允许外部交互**（新装扩展默认禁用，这条必须勾，否则读不到 `.ioc`）。
+5. 打开任意工程，双击一张**空白原理图页**。
+6. 顶部 **高级 → CubeBridge → 从 .ioc 生成最小系统…**，选一份 CubeMX 存出来的 `.ioc`。
+7. 等十几秒，画布长出器件和网络，弹出对账结果框。
 
-已完成并自测通过：工作包 1（解析层）、工作包 2（映射层）、工作包 3 的一半（最小系统生成 + 网表对账）。
+装完、配权的机器只需第 5～7 步。想让入口出现在顶栏而不是"高级"里，在配置页再勾 **显示在顶部菜单**。
 
-未开始：复位按键电路、五外设模板（UART/I2C/SPI/按键/LED）、三验闭环的另两验（BOM 与 `main.h` 反查）、真实 `.ioc` 端到端联调。
+## 你要准备什么（CubeMX 端）
 
-## 两种用法：EDA 扩展（推荐）/ 命令行
+不需要"导出"任何中间文件——`.ioc` 就是 CubeMX 的工程文件，Ctrl+S 直接存盘。扩展直接读它。
 
-**扩展（在嘉立创里点菜单用）**：`ext/cubebridge/build/dist/cubebridge-minsys_v0.1.2.eext`，装法：高级 → 扩展管理器 → 导入；用法：高级 → CubeBridge → 从 .ioc 生成最小系统…，全程不离开 EDA。说明见 `docs/CubeBridge扩展-安装与使用.md`，实拍图在 `docs/eda/ext/`。
+1. 新建工程，型号选 **STM32F103C8Tx**，封装 **LQFP48**。型号或封装不对，扩展会直接报错停下。
+2. 在 Pinout 里配置引脚。想让某个 GPIO 出网络名，就给它起 User Label（例如 PA5 设 GPIO_Output、Label 写 `LED_RUN`）；没起名的普通 GPIO 不引出，避免满屏 `$1N..`。配了 I2C/SPI/UART 的话按信号名引出（如 `USART1_TX`）。
+3. Ctrl+S 保存，记住文件路径。Project Manager 里选工具链、Generate Code 那些都不用做，扩展一个字都不读。
 
-**命令行（批处理/回归测试用）**：下面这套 Python 命令，走 EDA 的外部调用通道。
+扩展从 `.ioc` 里读 `File.Version`、`Mcu.Name`、`Mcu.Package`、`Mcu.PinN`、`<脚>.Signal`、`<脚>.GPIO_Label`。电源、地、复位、BOOT0、晶振、SWD 这 13 条固定网络是扩展内置的最小系统模板，不管 `.ioc` 配没配都会画。
 
-## 用法
+## 从源码重新构建（任何机器）
+
+要求 Node.js ≥ 20.17.0。扩展工程在 `extension/`，已经把官方 SDK 的多语言文档、演示页、git 副本等杂物清掉，只留构建必需文件。
 
 ```bash
-python -m cubebridge parse samples/s3_spi_key.ioc          # 看引脚契约表
-python -m cubebridge check samples/s3_spi_key.ioc          # 契约 + 映射三重断言
-python -m cubebridge check samples/s3_spi_key.ioc --json    # 机器可读输出
-python -m cubebridge minimal                                # 生成最小系统，跑 ERC 与网表对账
-python tools/export_schematic.py --project "<工程>.eprj3" --out out/render   # 导出 PNG 看效果
-python -m unittest discover -s tests -t .                   # 跑测试
+cd extension
+npm ci                  # 用 package-lock.json 精确装依赖，无需全局安装任何东西
+npm run build           # 编译并打包 → build/dist/cubebridge-minsys_v0.1.2.eext
 ```
 
-`minimal` 会自己起一个无窗口的 EDA 会话，生成完把服务关掉，不留窗口。要指定工程名用 `--name`，要指定 EDA 路径用 `--eda`。
+`npm ci` 在全新目录（没有 node_modules）下验证通过；构建脚本自建输出目录，不依赖预先存在的空目录。ZIP 条目时间已固定，**不同机器、不同时间构建出的 `.eext` 字节完全一致**，SHA256 为 `006d1bbf22a9ba5dcb820a0c1942e1c51bb3fe8a580b862ab596091a4c75bd7d`。这一条是可复制传播的关键——别人构建出来的和你发布的是同一个包。
 
-`export_schematic.py` 用来"看图"：挂载磁盘上现成的 `.eprj3`，导出 PNG（默认 3000×2120）或 SVG（`--type SVG`）。PNG 宽度别超过 3000，再大渲染会慢到超时。
+定版本改 `extension/extension.json` 的 `version`；改菜单改 `headerMenus.sch`；业务逻辑全在 `extension/src/index.ts`。
 
-## 在嘉立创EDA里怎么看、怎么用
+## 包里有什么
 
-图文步骤（打开工程、读图、检查DRC、导出网表、转PCB、出BOM）在 `docs/嘉立创EDA-使用说明.html`，配的截图是软件实拍，存在 `docs/eda/`。当前可用的工程是 `C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v8\CubeBridge 最小系统-v8.eprj3`，导出图在 `docs/render/minimal-system-v8.png`。
+`dist/cubebridge-minsys_v0.1.2.eext`（36 KB）解压后只有四样：`.edaignore`、`extension.json`、`dist/index.js`、`images/logo.png`。没有 SDK 文档、没有 iframe 演示页、没有 Python。
 
-想驱动界面或取图，`tools/cdp.js` 走 `--remote-debugging-port=9222` 的 CDP 通道直接操作渲染进程（`node tools/cdp.js shot/eval/clk/dbl/wheel` 五个动作），`tools/ui_click.ps1` 是窗口级截图与点击的备用手段。
+生成内容：8 个器件（F103C8T6 + 两只 10k + 两只 100nF + 8MHz 晶振 + 两只 22pF）+ 13 条固定网络 + `.ioc` 里有名字的额外信号。器件按立创 C 号定位，名字对不上就报错，防止库更新后换料。生成完自动 DRC、导 PADS 网表逐网络核对脚数，结果写进完成对话框。样例 `samples/s1_minimal.ioc` 的结果：9 个网络全对，DRC 13 条全是 warning、无 error。
 
-退出码：0 通过，1 有 error 级问题或网表对不上，2 参数或文件错误。
+## 边界（说清楚）
 
-## 版面坐标约束（踩过才知道）
+只认 STM32F103C8T6 / LQFP48，只生成最小系统。`.ioc` 里配了 I2C/SPI/UART 目前只引网络名，不上拉、不画接口电路。不生成复位按键、BOOT0 跳线、SWD 排针。只画进当前活动图页，不新建工程、不切 A3。PCB 侧不参与。
 
-器件坐标不是随便给的，三条硬事实：
+扩展跑在 EDA 的 WebView 里，只能调 `eda.*`，**没有 Node、不能启动外部进程**，所以它没法反向调用 CubeMX；CubeMX 也没留第三方调用入口。两边靠纯文本 `.ioc` 联通，这是最合适也最可移植的接口。
 
-1. **A4 图框是 `(0,0)` 到 `(1170,825)`**，画布原点在左上，超出这个范围的器件直接画在图框外。第一版用负坐标，外围件全跑到框外，MCU 被边框压着。
-2. **y 轴向上为正**，y 值越大在图上越靠上。把晶振当"靠下"放到 `y=170`，实际落在右下角标题栏里。
-3. **标题栏占视觉右下角，约 `x>430 且 y<330`**，右侧那列器件的 y 必须抬到 350 以上才不压栏。
+器件库搜索 `lib_Device.search` 需要 EDA **联网**；半离线状态下会返回 undefined（扩展已兼容两种返回结构并给中文提示，但放不了器件）。装扩展、联网、开权限三件事齐了才能完整出图。
+
+## 文档
+
+- `docs/CubeBridge扩展-安装与使用.md` — 安装、使用、接口、边界的完整说明
+- `docs/CubeBridge扩展-在嘉立创里的工作流程.html` — 7 步界面实拍 + 每步调用的 EDA 接口
+- `docs/CubeMX设置优化提示-示例.html` — 从一份真实 `.ioc` 推导出 CubeMX 配置优化建议的示例
+- `docs/CubeBridge-端到端实测报告.md` — CubeMX 真实生成 `.ioc` 到 EDA 的联调记录
+- `docs/嘉立创EDA-使用说明.html` — 在 EDA 里读图、查 DRC、导网表、转 PCB、出 BOM
 
 ## 目录
 
 ```
-cubebridge/     contract 契约表 / ioc_parser 解析层 / pinmap 映射层
-                eda_cli 命令行桥 / builder 生成器 / __main__ 命令行
-data/           pinmap 映射表（symbol_pin 已按实测改成 verified）+ parts 器件 C 号注册表
-samples/        三份手写 .ioc 样例（不是 CubeMX 导出物，拿到真实文件后必须复验）
-tests/          46 个用例：正常样例 + 坏 .ioc + 坏契约 + 坏映射表 + 符号核对 + 生成器守卫
-docs/           cli-notes 实测记录 / testing-report 回归测试报告 / render 生成图（PNG + SVG）
-out/            生成结果留档（最小系统的 .esch2 与网表对账说明）
-tools/          export_schematic 导出图片 / make_negative_cases 派生坏用例 / probe 七连试探 JS 探针
+extension/     交付源码：干净的官方 SDK 工程，npm ci && npm run build 出 .eext
+dist/          发布包：cubebridge-minsys_v0.1.2.eext
+samples/       CubeMX 样例 .ioc（s1 最小系统 / s2 UART+I2C / s3 SPI+按键）
+data/          引脚映射表与器件 C 号注册表
+cubebridge/    开发期 Python 命令行生成器（外部调用通道，批处理与回归测试用，不属于交付物）
+tools/         开发期脚本：导出图片、造坏用例、GUI 自动化探针（不属于交付物）
+tests/         46 个 Python 用例，回归解析与映射逻辑
+docs/          说明、实拍与实测记录
 ```
 
-## 四条硬规矩
+`cubebridge/` 和 `tools/` 是开发期的批处理和验证工具，不参与交付；交付物只有 `extension/` 和 `dist/`。
 
-1. 解析器不猜：`File.Version` 不是 6 直接拒绝；`Mcu.PinNb` 与实际条目数不符按截断处理报错。CubeMX 版本走白名单，白名单外只告警。
-2. 映射不糊：脚名查不到、脚号重复、信号不在该脚复用表里，一律 error 并中止，不产出"看起来像对的"结果。
-3. 符号要对：拿到真实符号后，脚号必须与映射表逐条相等，脚名允许带功能后缀（`PC13-TAMPER-RTC` 视作 `PC13`），对不上就报，不将就。
-4. 走线不赌：不画长线，靠网络端口连接。实测导线在同高度横穿另一列引脚会自动生成连接点，长线极易误连。
+## 退出码（Python 命令行部分）
 
-## 生成结果长什么样
+0 通过，1 有 error 级问题或网表对不上，2 参数或文件错误。
 
-`python -m cubebridge minimal` 生成的一页原理图：一颗 STM32F103C8T6 加两只 10k、两只 100nF、一只 8MHz 晶振、两只 22pF。电源与地走电源/地标识，NRST、BOOT0、OSC、SWD 走网络端口。生成后自动导 PADS 网表，逐个网络比对脚数，八个网络全对才算通过。
-
-实际成品图见 `docs/render/minimal-system-v4.png`（3000×2120 位图）与同名 `.svg`（矢量，可放大看引脚）。A4 图框固定，内容只占中间一块，四周留白是图幅决定的，不是没生成东西。
+```bash
+python -m cubebridge parse samples/s3_spi_key.ioc
+python -m cubebridge check samples/s3_spi_key.ioc --json
+python -m cubebridge minimal
+python -m unittest discover -s tests -t .
+```

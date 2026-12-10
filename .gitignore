@@ -1,8 +1,11 @@
 __pycache__/
 *.pyc
-build/
-out/
-logs/
+/build/
+/out/
+/logs/
 ext-sdk/
-ext/cubebridge/node_modules/
-ext/cubebridge/dist/
+ext/cubebridge/
+extension/node_modules/
+extension/dist/
+extension/build/dist/
+docs/eda/_iter/

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CubeMX 设置优化提示 · 由真实 .ioc 读出</title>
+<style>
+  body { background:#14161a; color:#e6e8ec; font:16px/1.75 "Microsoft YaHei","PingFang SC",sans-serif; margin:0; padding:40px 0; }
+  main { max-width:1000px; margin:0 auto; padding:0 24px; }
+  h1 { font-size:25px; margin:0 0 6px; }
+  .sub { color:#8b93a3; margin-bottom:28px; font-size:14px; }
+  h2 { font-size:19px; margin:34px 0 10px; padding-left:10px; border-left:3px solid #4c8dff; }
+  p { margin:10px 0; color:#c7ccd6; }
+  code { background:#1e2229; padding:1px 6px; border-radius:4px; font-size:13px; color:#9ecbff; }
+  ol { color:#c7ccd6; padding-left:24px; }
+  li { margin:12px 0; }
+  .tag { display:inline-block; background:#1b2735; border:1px solid #2d4a6b; color:#8ec5ff;
+         padding:0 8px; border-radius:4px; font-size:12px; margin-right:8px; }
+  .box { background:#1b1f26; border-left:3px solid #f0a13c; padding:10px 14px; margin:14px 0; border-radius:0 6px 6px 0; }
+  .src { color:#7d8595; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>CubeMX 设置优化提示 · 由真实 .ioc 读出</h1>
+<div class="sub">输入：<code>f103_uart_i2c.ioc</code>　·　由 CubeMX 6.17.0-RC5 静默脚本真实生成　·　以下建议由配置内容推导，不是套模板</div>
+
+<h2>这份配置里有什么</h2>
+<p>芯片 STM32F103C8Tx / LQFP48；已启用 USART1（PA9=TX、PA10=RX）、I2C1（PB6=SCL、PB7=SDA）；PA5 配成 GPIO_Output 并起了名字 <code>LED_RUN</code>。这些是 CubeMX 自己写进 .ioc 的，不是我猜的。</p>
+
+<h2>结合配置给出的六条优化提示</h2>
+
+<ol>
+<li><span class="tag">引脚复用</span><b>I2C1 落在 PB6/PB7 是默认映射，还有一组重映射可用。</b> F103 的 I2C1 也能重映射至 PB8/PB9。如果板子上 PB6/PB7 被别的信号占了，在 CubeMX 的 Pinout 里改一下重映射即可；改完重新保存 .ioc，原理图上的网络名会自动跟着变，不用手工改图。</li>
+
+<li><span class="tag">外设选型</span><b>USART1 用 PA9/PA10 没问题，但若板边空间紧或要和 SWO 调试错开，可以考虑 USART2 的 PA2/PA3。</b> 这两脚更靠近板边，走线短。是否值得换，取决于你的实际布局——这点我没有替你决定，只是把取舍摆出来。</li>
+
+<li><span class="tag">潜在冲突</span><b>PA5 同时是 SPI1_SCK 的默认脚，这里配成 GPIO 说明 SPI1 没用。</b> 建议确认 CubeMX 里 SPI1 确实是 Disabled。否则以后一开 SPI1，PA5 就会和 LED_RUN 抢同一个脚，CubeMX 会报冲突，原理图也会跟着乱。</li>
+
+<li><span class="tag">调试接口</span><b>当前只用了 PA13/PA14 的默认 SWD，没引独立排针。</b> CubeMX 侧保持 Serial Wire 就对，不用动；但原理图侧要补一个 4 脚 SWD 排针（SWDIO / SWCLK / GND / 3V3），烧录和在线调试都会方便很多。这是硬件侧的事，CubeMX 管不到。</li>
+
+<li><span class="tag">硬件必备</span><b>NRST 和 BOOT0 在 .ioc 里看不到配置，这是正常的——它们是硬件引脚。</b> 但原理图侧必须补：NRST 加按键和 10k 上拉，BOOT0 用 10k 下拉并引出跳线。少了这两样，板子做出来可能下不了程序或进不了 Bootloader。</li>
+
+<li><span class="tag">时钟树</span><b>这份 .ioc 没明确看到 HSE 的配置参数。</b> 如果板子上焊的是 8MHz 外部晶振（F103 最小系统的常规做法），CubeMX 的 RCC 里要把 HSE 设成 Crystal/Ceramic Resonator，时钟树才会按 72MHz 算。否则生成的代码和实际硬件晶振对不上，串口波特率会偏——这类问题烧录成功但通信全乱，最难查。</li>
+</ol>
+
+<div class="box">
+这就是“你做一部分 CubeMX 设置 → 我读设置 + 结合需求 → 给回具体优化建议”的实际样子。每条都指得到 .ioc 里的具体配置，也标清楚了哪些是 CubeMX 侧要改、哪些是原理图侧要补。不是泛泛说“建议检查一下时钟”。
+</div>
+
+<h2>顺带说明：这次实测的环境限制</h2>
+<p class="src">生成环节没能在本机跑完，原因是 EDA 处于“半离线”状态，器件库搜索接口返回 undefined，放器件那一步拿不到器件。这是环境状态问题，不是 CubeMX 配置不兼容——这份真实 .ioc 已经通过了扩展的解析和校验（版本、型号、封装、引脚计数全过）。把 EDA 切到联网、确认库面板能搜到 C8734，再走一次“从 .ioc 生成最小系统…”就能完整生成。之前联网状态下用样例 .ioc 已经跑通过，截图在 <code>docs/eda/ext/</code>。</p>
+
+</main>
+</body>
+</html>

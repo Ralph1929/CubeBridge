@@ -1,0 +1,25 @@
+{
+	"name": "cubebridge-extension",
+	"version": "0.1.2",
+	"description": "CubeBridge - generate STM32 minimal system schematic in JLCEDA Professional from STM32CubeMX .ioc files",
+	"type": "module",
+	"license": "Apache-2.0",
+	"private": true,
+	"engines": {
+		"node": ">=20.17.0"
+	},
+	"scripts": {
+		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
+		"build": "npm run compile && ts-node ./build/packaged.ts"
+	},
+	"devDependencies": {
+		"@jlceda/pro-api-types": "^0.4.30",
+		"esbuild": "^0.24.2",
+		"fs-extra": "^11.3.0",
+		"ignore": "^7.0.3",
+		"jszip": "^3.10.1",
+		"rimraf": "^6.0.1",
+		"ts-node": "^10.9.2",
+		"typescript": "^5.7.3"
+	}
+}

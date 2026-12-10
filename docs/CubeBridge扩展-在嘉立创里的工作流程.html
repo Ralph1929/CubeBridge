@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>CubeBridge 扩展 · 在嘉立创EDA里的完整工作流程</title>
+<style>
+  body { background:#14161a; color:#e6e8ec; font:16px/1.75 "Microsoft YaHei","PingFang SC",sans-serif;
+         margin:0; padding:40px 0; }
+  main { max-width:1000px; margin:0 auto; padding:0 24px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  .sub { color:#8b93a3; margin-bottom:28px; font-size:14px; }
+  h2 { font-size:19px; margin:38px 0 10px; padding-left:10px; border-left:3px solid #4c8dff; }
+  h3 { font-size:16px; margin:22px 0 8px; color:#cfd6e2; }
+  p { margin:10px 0; color:#c7ccd6; }
+  code { background:#1e2229; padding:1px 6px; border-radius:4px; font-size:13px; color:#9ecbff; }
+  img { width:100%; border-radius:8px; border:1px solid #2a2f38; margin:14px 0 6px; }
+  .cap { color:#7d8595; font-size:13px; }
+  .note { background:#1b1f26; border-left:3px solid #f0a13c; padding:10px 14px; border-radius:0 6px 6px 0; margin:14px 0; }
+  .ok { border-left-color:#38c172; }
+  ul, ol { color:#c7ccd6; }
+  li { margin:6px 0; }
+  table { width:100%; border-collapse:collapse; margin:14px 0; font-size:14px; }
+  th, td { border:1px solid #2a2f38; padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:#1b1f26; color:#cfd6e2; }
+  td code { font-size:12.5px; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>CubeBridge 扩展 · 在嘉立创EDA里的完整工作流程</h1>
+<div class="sub">全部截图都是嘉立创EDA专业版 4.1.126 界面实拍　·　生成过程不离开 EDA，没有外部程序参与</div>
+
+<h2>先说清楚这是什么</h2>
+<p>它是一个 <b>嘉立创EDA专业版的扩展包</b>（<code>.eext</code>），不是外部脚本、不是网页工具、也不是我另写的一个程序在调 EDA。装进 EDA 以后，从菜单入口、文件读取、放器件、连线、DRC 自检到结果汇报，整条链路都跑在 EDA 进程内部。</p>
+<p>依据的是嘉立创官方的扩展开发体系：官方扩展 SDK <code>easyeda-api-sdk</code>（v1.6.32）、EDA 自带的 <code>eda.*</code> 开放接口、以及 EDA 自带的 <b>扩展管理器</b> 负责安装启用。源码在 <code>ext/cubebridge/src/index.ts</code>，用 <code>npm run build</code> 出包，产物就是下面这个文件：</p>
+<p><code>dist/cubebridge-minsys_v0.1.2.eext</code>（约 50 KB）</p>
+
+<h2>动手之前：STM32CubeMX 端要做什么</h2>
+<p>结论：<b>CubeMX 端不导出任何“中间格式”文件</b>。<code>.ioc</code> 本身就是 CubeMX 的工程文件，纯文本（INI 键值），按下 Ctrl+S 就躺在磁盘上了，扩展直接读它。所以两边的“联通”就是<b>一个文件 + 一条绝对路径</b>，中间没有转换器、没有插件、没有服务。</p>
+<ol>
+  <li><b>建工程选对型号</b>：File → New Project，搜 <code>STM32F103C8Tx</code>，封装必须 <b>LQFP48</b>。型号或封装不对，扩展会直接报“只支持 STM32F103C8Tx / LQFP48”，不会画半张图。</li>
+  <li><b>（可选，但影响出图）配引脚</b>：Pinout 里点 PA5 → <code>GPIO_Output</code>，右键 <i>Enter User Label</i> 填 <code>LED_RUN</code>。<b>只有起了名字的 GPIO 才会被引成网络</b>；没名字的普通 GPIO 不引，免得满屏 <code>$1N..</code>。配了 I2C/SPI/UART 的，按信号名引出（如 <code>USART1_TX</code>）。</li>
+  <li><b>Ctrl+S 存 .ioc</b>，记住绝对路径。到这一步 CubeMX 的活就干完了。</li>
+</ol>
+<div class="note">Project Manager 里那一套 “Toolchain / IDE = MDK-ARM”、“Generate Code” <b>全部不用点</b>——那是用来出 Keil 工程的，扩展一个字都不读。本机装的是 CubeMX 6.17.0-RC5，存出来的是 <code>File.Version=6</code>，正好是扩展认的版本；拿 5.x 的旧 .ioc 会直接被版本闸门拦下。</div>
+
+<h3>两边靠什么对齐：.ioc 里的键 → 扩展怎么用</h3>
+<table>
+  <tr><th>.ioc 里的键</th><th>样例值</th><th>扩展拿它做什么</th></tr>
+  <tr><td><code>File.Version</code></td><td><code>6</code></td><td>版本闸门，不是 6 直接拒绝</td></tr>
+  <tr><td><code>Mcu.Name</code> / <code>Mcu.UserName</code></td><td><code>STM32F103C(8-B)Tx</code></td><td>型号闸门；括号和连字符先去掉再比前缀，<code>STM32F103C8Tx</code> 与带括号写法都认</td></tr>
+  <tr><td><code>Mcu.Package</code></td><td><code>LQFP48</code></td><td>封装闸门</td></tr>
+  <tr><td><code>Mcu.PinN</code></td><td><code>Mcu.Pin2=PA5</code></td><td>列出这个工程实际用到的引脚</td></tr>
+  <tr><td><code>PA5.Signal</code> + <code>PA5.GPIO_Label</code></td><td><code>GPIO_Output</code> / <code>LED_RUN</code></td><td>GPIO 类信号：用 <b>Label</b> 当网络名引出</td></tr>
+  <tr><td><code>PA9.Signal</code></td><td><code>USART1_TX</code></td><td>非 GPIO 信号：直接用 <b>信号名</b> 当网络名引出</td></tr>
+  <tr><td>—（扩展内写死）</td><td>—</td><td>3V3×4 / GND×3 / NRST / BOOT0 / OSC_IN / OSC_OUT / SWDIO / SWCLK 这 13 条固定网络<b>不依赖 .ioc 有没有配</b>，最小系统一定给</td></tr>
+</table>
+
+<div class="note">为什么只能文件级联通：EDA 扩展跑在 EDA 的 WebView 里，只能调 <code>eda.*</code> 接口，<b>没有 Node、不能起外部进程</b>，也就没法去调 <code>STM32CubeMX.exe</code>；CubeMX 那边也没有给第三方留调用入口。所以这份纯文本 <code>.ioc</code> 就是最合适的接口——它可读、可版本管理、换台机器也能用。反向（EDA 回吐一份 .ioc 草案给 CubeMX 核对）技术上能做，但当前没做。</div>
+
+<h2>第 0 步：装一次（扩展管理器里导入）</h2>
+<p>顶部 <b>高级 → 扩展管理器 → 导入</b>，选那个 <code>.eext</code>。切到「已安装」就能看到它，状态已启用。这一步之后 EDA 就认得这个扩展了，以后每次开 EDA 都在。</p>
+<img src="eda/ext/E6-扩展管理器已安装.png">
+<div class="cap">扩展管理器「已安装」页：CubeBridge · CubeMX 转最小系统，作者 CubeBridge，右侧「卸载」。这一页就是“它确实装在 EDA 里”的直接证据。</div>
+
+<h2>第 1 步：打开一张空白原理图</h2>
+<p>随便一个工程，双击一张空白的原理图页。扩展只往<b>当前活动图页</b>里画，所以别在有内容的页上跑，会叠加。</p>
+<img src="eda/ext/E0-空图页.png">
+<div class="cap">空白 A4 图页，右下角是立创的标准标题栏。此时画布上一根线、一个器件都没有。</div>
+
+<h2>第 2 步：从 EDA 菜单里点入口</h2>
+<p>顶部 <b>高级 → CubeBridge</b>，展开三项：从 .ioc 生成最小系统… / 按 .ioc 路径生成… / 关于 CubeBridge。这两条生成路径走的是同一套逻辑，区别只在 .ioc 怎么进来。</p>
+<img src="eda/ext/E1-EDA菜单入口.png">
+<div class="cap">菜单展开在 EDA 顶部菜单栏里。没勾“显示在顶部菜单”时入口就落在「高级」这个二级菜单下，这是 EDA 对扩展的默认收纳方式。</div>
+
+<h2>第 3 步：给它一份 CubeMX 的 .ioc</h2>
+<p>点「从 .ioc 生成最小系统…」会弹出 EDA 自己的文件选择器（浏览器式，走 <code>sys_FileSystem.openReadFileDialog</code>）；如果同一份 .ioc 要反复跑，用「按 .ioc 路径生成…」直接粘绝对路径更快，第一次会弹一次本地文件读取的安全确认。</p>
+<img src="eda/ext/E5-按路径生成对话框.png">
+<div class="cap">按路径生成的输入框：标题「CubeBridge · 按路径生成」，提示写「.ioc 文件的绝对路径」，下面带示例。确认后立刻开始读文件。</div>
+
+<h2>第 4 步：十几秒后，图长出来了</h2>
+<p>读进来先做校验再动手：<code>File.Version=6</code>、<code>Mcu.Name</code> 是 STM32F103C8（<code>STM32F103C(8-B)Tx</code> 这种带括号的写法也认）、<code>Mcu.Package=LQFP48</code>、<code>Mcu.PinNb</code> 和实际引脚条数对得上。<b>任何一条不符就直接报错并指出是哪一条</b>，不会给你画半张图。</p>
+<p>校验过了才开始放器件：从 EDA 的立创商城库里按 C 号搜器件，逐个 <code>create</code> 到画布，再接导线、挂网络端口和电源标识。</p>
+<img src="eda/ext/E3-生成结果全图.png">
+<div class="cap">生成完成的全图（82%）：一颗 F103C8T6 居中，左边 OSC_IN / OSC_OUT 接 8MHz 晶振和两颗 22pF，左下 NRST 经 10k 上拉并引出端口，右侧 BOOT0 经 10k 下拉，SWDIO / SWCLK 各自引出，电源脚全部拉到右侧 3V3 / GND。器件与网络都落在 A4 图框以内。</div>
+
+<h2>第 5 步：生成完自己报账</h2>
+<p>画完不是就完了：扩展接着跑 <code>sch_Drc.check</code> 做电气规则检查，再 <code>sch_Netlist.getNetlist("PADS")</code> 导一份网表，把“我挂了多少个脚”和网表里每个网络实际的脚数<b>逐个对账</b>，结果写进这个框里。</p>
+<img src="eda/ext/E2-生成完成对话框.png">
+<div class="cap">「CubeBridge 生成完成」：来源 s1_minimal.ioc；器件 8 个、网络 9 个；网络对账 9 条<b>全部一致</b>（3V3×7 / BOOT0×2 / GND×8 / LED_RUN×1 / NRST×2 / OSC_IN×3 / OSC_OUT×3 / SWCLK×1 / SWDIO×1）；DRC 13 条，全是 warning，没有 error；最后一行把从 .ioc 里额外挖出来的信号也写出来（PA5 → LED_RUN）。</div>
+<div class="note ok">这一步是给评审看的：不是“看着像”、也不是截图拼的，而是<b>EDA 自己的 DRC 和 EDA 自己导出的网表</b>对出来的数。数字对不上，扩展会直接把这个框标红说明差在哪个网络。</div>
+
+<h2>第 6 步：放大检查细节</h2>
+<p>图在 EDA 里就是普通的图，器件、导线、网络标签全都是 EDA 原生对象——可以拖、可以改、可以继续往上加东西，不是一张图片或一个自定义图形。</p>
+<img src="eda/ext/E4-MCU放大.png">
+<div class="cap">MCU 本体放大到 254%：48 个脚的脚号、脚名、复用功能（PC13-TAMPER-RTC、PD0-OSC_IN 之类）逐个可读，周围的连接关系清清楚楚。</div>
+
+<h2>扩展内部每一步调的哪个 EDA 接口</h2>
+<table>
+  <tr><th>步骤</th><th>EDA 官方接口</th><th>做的事</th></tr>
+  <tr><td>选文件 / 读文本</td><td><code>sys_FileSystem.openReadFileDialog</code><br><code>sys_FileSystem.readFileFromFileSystem</code></td><td>在 EDA 自己的文件选择器里取 .ioc，按文本读进来（读本地文件需要“外部交互”权限，第一次会确认）</td></tr>
+  <tr><td>解析与校验</td><td>纯 JS（无外部依赖）</td><td>按行解析 .ioc 的键值；校验版本、型号、封装、引脚计数，不符就报错退出</td></tr>
+  <tr><td>弹输入框 / 提示</td><td><code>sys_Dialog.showInputDialog</code><br><code>sys_Dialog.showInformationMessage</code></td><td>「按 .ioc 路径生成」的输入框、「生成完成」的结果框</td></tr>
+  <tr><td>查器件</td><td><code>lib_Device.search</code></td><td>在立创商城库里按 C 号（C8734、C25804、C14663、C12674、C140958）搜实测器件名，搜不到就报错，防止库更新后换料</td></tr>
+  <tr><td>放器件</td><td><code>sch_PrimitiveComponent.create</code></td><td>按坐标把 MCU、电阻、电容、晶振摆到当前图页</td></tr>
+  <tr><td>连线与网络</td><td><code>sch_PrimitiveWire.create</code><br><code>sch_PrimitiveComponent.createNetPort</code><br><code>createNetFlag</code></td><td>拉导线、给网络起名、挂 3V3/GND 电源标识</td></tr>
+  <tr><td>自检与对账</td><td><code>sch_Drc.check</code><br><code>sch_Netlist.getNetlist("PADS")</code></td><td>跑 DRC；再导网表逐个网络核脚数</td></tr>
+  <tr><td>定位图页</td><td><code>dmt_Schematic.getCurrentSchematicPageInfo</code></td><td>确认当前活动图页，把内容画进去</td></tr>
+</table>
+
+<h2>它现在的能力边界（说清楚，不藏）</h2>
+<ul>
+  <li>只认 <b>STM32F103C8T6 / LQFP48</b>。换型号要往 <code>PARTS</code> 表和引脚表里加，不是改个参数就行。</li>
+  <li>只生成<b>最小系统</b>：MCU + 两颗 10k + 两颗 100nF + 8MHz 晶振 + 两颗 22pF，加 13 个固定网络。.ioc 里配了 I2C/SPI/UART 的外设，目前只把信号脚引成网络名，<b>不会自动摆上拉、不画接口电路</b>。</li>
+  <li>不生成<b>复位按键、BOOT0 跳线、SWD 排针</b>——这三样是下一步要补的。</li>
+  <li>只画进当前图页，不新建工程、不自动切 A3 图幅。A4 上网络名挨得比较紧，放大能看清，但不算宽松。</li>
+  <li>PCB 侧只做到把封装导进 PCB 并飞线连好，<b>没有板框、没有布线</b>。</li>
+</ul>
+
+<h2>和原来那套 Python 命令行的关系</h2>
+<p><code>cubebridge/</code> 里的 Python 生成器没删，它是走 EDA 的<b>外部调用通道</b>（<code>lceda-pro.exe invoke</code>）跑的，适合批处理和我自己做回归测试。扩展是把同一套生成逻辑搬进 EDA 内部，给的是“在软件里点几下就行”的用法。两边读同一份 <code>data/parts_f103c8t6.json</code> 的实测型号，生成出来的图结构一致。</p>
+<div class="note">如果评审只认“在嘉立创里完成”，那看扩展这条线就够；Python 那条属于开发期的自动化工具，不参与交付。</div>
+
+</main>
+</body>
+</html>
