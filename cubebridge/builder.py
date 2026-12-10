@@ -34,6 +34,11 @@ STUB_LENGTH = 60
 #: 32 单位可以把文字彻底错开，又不会伸到右侧器件列上。
 STAGGER_STEP = 32
 
+#: 右侧引脚上电源/地标识的专用外拉长度。这些引脚在符号里成对出现（VDD_2/VSS_2），
+#: 按奇偶交错成 60/92 时，3V3 标识的文字仍会落进下面两三行的 SWD 端口里，
+#: 实测 PA13 的 SWDIO 被压成 "SWDIO3V3"。统一拉到一个更靠外的列，文字就落在空白区。
+POWER_PULL_RIGHT = 150
+
 #: 网络类型到标识形式的对应
 NET_KINDS = ("power", "ground", "port")
 
@@ -153,7 +158,9 @@ const sy = pin.y + dir[1] * a.len;
 
 // 电源/地标识的文字默认画在图形左侧，右侧引脚用它就会压住符号里的引脚名
 // （实测 VDD_2 被压成 "3V2"），所以右侧引脚把标识转 180 度，让文字朝外。
-const flagRot = pin.rot === 0 ? 180 : pin.rot === 180 ? 0 : 90;
+// 但标识文字是纵向偏在导线一侧的：朝下会落到下一行（实测 VDD_2 的 "3V3" 正好压在
+// VSS_2 的接地符号上），所以右侧引脚再翻一次，让文字落在导线上方那一侧。
+const flagRot = pin.rot === 180 ? 180 : 0;
 // 只有网络端口靠"导线命名"来显示网络名；电源/地标识自己带文字，
 // 再给导线命名就会在同一处叠出两层字（实测电阻上方出现上下两个 "3V3"）。
 // 反过来如果连导线都不命名，端口就一个字都不显示（v7 实测），所以这里按类型分开处理。
@@ -367,6 +374,14 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
         items.sort(key=lambda item: -item[0])          # y 轴向上为正，从上往下排
         for index, (_, pin_no) in enumerate(items):
             stagger[pin_no] = STUB_LENGTH + STAGGER_STEP * (index % 2)
+
+    # 右侧的电源/地引脚再往外推一列，避开下面几行的 SWD 端口文字
+    for pin_no, pin_name, net, kind in targets:
+        if kind not in ("power", "ground"):
+            continue
+        pin_obj = next(p for p in mcu["pins"] if p["n"] == pin_no)
+        if pin_obj["x"] > MINIMAL_MCU_AT[0]:
+            stagger[pin_no] = POWER_PULL_RIGHT
 
     for pin_no, pin_name, net, kind in targets:
         builder.attach_net(mcu["pid"], pin_no, net, kind, stagger[pin_no])

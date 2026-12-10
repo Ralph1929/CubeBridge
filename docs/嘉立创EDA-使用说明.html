@@ -24,23 +24,23 @@
 <main>
 
 <h1>CubeBridge 最小系统 · 在嘉立创EDA专业版里怎么看、怎么用</h1>
-<div class="sub">工程：<code>CubeBridge 最小系统-v8</code>　·　MCU：STM32F103C8T6（立创商城 C8734）　·　生成方式：一条命令自动生成，网表已对账</div>
+<div class="sub">工程：<code>CubeBridge 最小系统-v11</code>　·　MCU：STM32F103C8T6（立创商城 C8734）　·　生成方式：一条命令自动生成，网表已对账</div>
 
 <h2>先看结果</h2>
 <p>下面是嘉立创EDA专业版里打开这张原理图的实拍（不是导出图）：一颗 F103C8T6 加七只外围 —— 两颗 10k 电阻、两颗 100nF 去耦、一颗 8MHz 晶振、两颗 22pF 负载电容。</p>
-<img src="eda/28-mcu-v8.png">
-<div class="cap">MCU 本体放大到 113%。左边引出的 OSC_IN / OSC_OUT / NRST，右边 VDD 接 3V3、VSS 接地、BOOT0 经 10k 下拉、PA13/PA14 引出 SWDIO / SWCLK。</div>
+<img src="eda/showcase/02-MCU引脚放大.png">
+<div class="cap">MCU 本体放大到 233%，引脚号与引脚名都能逐个读。左边引出的 OSC_IN / OSC_OUT / NRST，右边 VDD 接 3V3、VSS 接地、BOOT0 经 10k 下拉、PA13/PA14 引出 SWDIO / SWCLK。</div>
 
-<img src="eda/12-overview-v8.png">
-<div class="cap">缩到 40%（视图 → 适应全部）就是整张 A4：图框、器件、标题栏都是标准立创图框，右下角标题栏里写着工程名。</div>
+<img src="eda/showcase/01-全图.png">
+<div class="cap">视图 → 适应全部（K）后是 71%，整张 A4 一屏放下：图框、器件、标题栏都是标准立创图框，右下角标题栏里写着工程名。</div>
 
 <h2>第 1 步：把工程打开</h2>
 <p>工程本体是一个文件夹，里面一个 <code>.eprj3</code> 文件。两种打开方式，效果一样：</p>
 <ul>
-  <li>在资源管理器里双击 <code>C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v8\CubeBridge 最小系统-v8.eprj3</code>，会自动用嘉立创EDA专业版打开；</li>
+  <li>在资源管理器里双击 <code>C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v11\CubeBridge 最小系统-v11.eprj3</code>，会自动用嘉立创EDA专业版打开；</li>
   <li>已经开着软件时，用 <b>文件 → 打开工程</b> 选这个 <code>.eprj3</code>。</li>
 </ul>
-<p>打开后左边“工程”树是长这样的：<b>CubeBridge 最小系统-v8</b> 下面挂 Board1，Board1 里有 Schematic1_1、PCB1、PCB2，根上还有一张 Schematic1。内容画在 <b>Schematic1 → 1.P1</b> 这一页（双击页名就进画布）。</p>
+<p>打开后左边“工程”树是长这样的：<b>CubeBridge 最小系统-v11</b> 下面挂 Board1，Board1 里有新建工程时自带的空图 Schematic1_1、空板 PCB1 和一块 Panel1；根上另有一张 <b>Schematic1</b>，内容画在它的 <b>1.P1</b> 这一页（双击页名就进画布）。转 PCB 之后 Board1 下会多出一个 PCB2。</p>
 
 <h2>第 2 步：看图的基本操作</h2>
 <ul>
@@ -49,8 +49,8 @@
   <li><b>看全图</b>：<b>视图 → 适应全部（快捷键 K）</b>；只看某块就先框选再 <b>视图 → 适应框选（A）</b>；</li>
   <li><b>选中看属性</b>：单击器件，右侧“属性”面板会显示位号、器件名、封装、C 号。</li>
 </ul>
-<img src="eda/13-tool-menu.png">
-<div class="cap">“工具”菜单（日志、封装管理器、器件管理器、网表对比、原理图对比都在这里）。真正的电气检查不在这儿，见第 4 步。</div>
+<img src="eda/showcase/03-右侧电源标识.png">
+<div class="cap">右侧引脚的电源/地标识：文字朝外并偏在导线一侧，VDD_3 / VDD_2 的 3V3 落在导线上方，不再压到下一行的 VSS 接地符号或 SWD 端口。</div>
 
 <h2>第 3 步：这张图怎么读（关键，不然会觉得“怎么没连线”）</h2>
 <p>这张图<b>没有画长线</b>，每个引脚只往外拉一小段，末端挂一个网络标签或电源/地标识。<b>网络名相同就是同一个网络</b>，跟器件离得多远没关系。原因很实在：EDA 的导线横穿同高度的另一列引脚时会自动生成连接点，长走线极易误连（实测从 PA5 往右拉线，正好穿过 PA13，两个网络就串了）。</p>
@@ -59,23 +59,23 @@
 
 <h2>第 4 步：跑一遍检查（DRC / ERC）</h2>
 <p>路径：<b>设计 → 检查DRC</b>。结果在底部“DRC”面板里，跟着箭头一条条点能定位到图上的图元。</p>
-<img src="eda/15-drc-run.png">
-<div class="cap">实跑结果：全部 18 条 = 错误 0、致命错误 0、警告 16、信息 2。16 条警告全是同一句“网络图元不在原理图格点上”。</div>
-<div class="note ok">这 16 条警告不影响电气。原因是器件库给出来的引脚坐标本身不在 1mm 格点上，从引脚末端拉出去的那段短线因此也落在格点之外。要消掉它们，<b>设计 → 工程设置</b> 里把格点改成 0.5mm 或关掉“格点检查”即可，属于画图习惯问题，不是连接错误。</div>
+<img src="eda/showcase/04-检查DRC.png">
+<div class="cap">实跑结果：全部 14 条 = 错误 0、致命错误 0、警告 12、信息 2。12 条警告分两类：8 条“网络图元不在原理图格点上”，4 条“导线是单网络、只接了一个元件引脚”（SWDIO / SWCLK 本来就只有 MCU 一端）。</div>
+<div class="note ok">这两类警告都不影响电气。原因是器件库给出来的引脚坐标本身不在 1mm 格点上，从引脚末端拉出去的那段短线因此也落在格点之外。要消掉它们，<b>设计 → 工程设置</b> 里把格点改成 0.5mm 或关掉“格点检查”即可，属于画图习惯问题，不是连接错误。</div>
 
 <h2>第 5 步：导出网表（给别的 EDA 或工厂用）</h2>
 <p>路径：<b>文件 → 导出 → 网表文件…</b></p>
-<img src="eda/17-export-submenu.png">
+<img src="eda/showcase/05-导出网表.png">
 <div class="cap">“导出”子菜单：立创商城元件下单、嘉立创 SMT 备料下单、嘉立创 Layout 下单、物料清单(BOM)、DXF、PDF、PNG、SVG、网表文件。</div>
-<img src="eda/18-netlist-submenu.png">
+<img src="eda/showcase/05-导出网表.png">
 <div class="cap">导出网表对话框：网表类型可切 Allegro(tel) / PADS 等，范围选当前图页，文件名默认带日期，点“导出”直接落到工程目录。</div>
 <p>想核对“我生成的图和网表是不是一回事”，可以导两次对比，或者直接用本工具的对账结论（见文末）：8 个网络的脚数与期望值逐个相等。</p>
 
 <h2>第 6 步：原理图 → PCB</h2>
 <p>路径：<b>设计 → 更新/转换原理图到PCB</b>。第一次会弹一句“原理图和PCB需要在同一个板子下”，选<b>“新建PCB并置于同一板子下”</b>再点确认，然后会列出待导入的变更清单（C1、C2、C3、C4、R1、R2、U1、X1 八个元件“增加元件”），点<b>应用更改</b>。</p>
-<img src="eda/23-pcb-convert.png">
+<img src="eda/showcase/06-转PCB提示.png">
 <div class="cap">变更确认窗口：八个元件逐个列出来，导入前后对照都在，双列勾选可以挑着导。</div>
-<img src="eda/26-pcb-zoom.png">
+<img src="eda/showcase/08-PCB封装与飞线.png">
 <div class="cap">导入完成后的 PCB2（放大 350%）：U1 是 LQFP48 的焊盘，四周是 C1~C4、R1、R2，右上是 X1 晶振（两个焊盘已经按 OSC_IN / OSC_OUT 命名），蓝色细线是飞线——网络关系已经带过来了，接下来才是摆位置、布线。</div>
 <div class="note">刚导入时器件是叠在一起的，这是正常现象（EDA 只负责把封装和网络搬过来，不负责布局）。下一步就是手动摆开、画板框、布线，或者用 <b>布局 → 自动布局</b> 先摊开。</div>
 
@@ -84,19 +84,19 @@
 
 <h2>附：这张图是怎么来的（一条命令，可复现）</h2>
 <p>不是手画的，是工具按“引脚契约”生成的。仓库在 <code>D:\CubeBridge</code>：</p>
-<p><code>python -m cubebridge minimal --friendly "CubeBridge 最小系统-v8" --name CubeBridge-Minimal-v8</code></p>
+<p><code>python -m cubebridge minimal --friendly "CubeBridge 最小系统-v11" --name CubeBridge-Minimal-v11</code></p>
 <p>这条命令会：建工程 → 建图页 → 放 8 个器件（C 号来自 <code>data/parts_f103c8t6.json</code>，器件名对不上直接报错）→ 按引脚表挂 13 个网络 → 跑 ERC → 导 PADS 网表 → 逐网络对脚数。本次输出：3V3 7 脚、GND 8 脚、NRST 2 脚、BOOT0 2 脚、OSC_IN 3 脚、OSC_OUT 3 脚、SWDIO 1 脚、SWCLK 1 脚，<b>对账通过</b>。</p>
 
 <h2>已知问题 / 下一步</h2>
 <ul>
-  <li><b>PA13/PA14 的 SWDIO、SWCLK 标签有轻微重影</b>：右侧引脚的“导线网络标签”和“端口自带文字”错开约一个字符。试过把端口翻 180 度，文字会压进端口图形里更难看，先留着，下一版打算改成“右侧只用电源/地标识 + 纯网络标签”。</li>
+  <li><b>网络名文字仍然贴得比较近</b>：A4 上要放下 24 个引脚 + 8 个网络名，行距只有十几毫米，放大到 200% 以上能看出个别标签挨得很紧（但没有压字）。彻底解决要靠换更大的图幅（A3）或把 SWD 单独拉一张图。</li>
   <li><b>没有复位按键和上电复位电容</b>：现在只有 NRST 的 10k 上拉，够下载器复位用，不是完整复位电路。</li>
   <li><b>没有 BOOT0 跳线/按键</b>、没有 SWD 排针：SWDIO/SWCLK 只是网络标签，要接下载器还得补一个 4 脚排针。</li>
   <li><b>PCB 只是导入了器件和网络</b>，没有布局布线，也没有板框尺寸。</li>
   <li><b>图页结构</b>：原理图内容页挂在根上，PCB 挂在 Board1 下，所以第一次转 PCB 才会弹“同板”提示。下一版会在生成时就把图和板放同一个 Board 里，省掉这一步。</li>
 </ul>
 
-<p class="cap">截图目录：<code>D:\CubeBridge\docs\eda</code>　·　导出图：<code>D:\CubeBridge\docs\render\minimal-system-v8.png</code>　·　工程目录：<code>C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v8</code></p>
+<p class="cap">截图目录：<code>D:\CubeBridge\docs\eda</code>　·　导出图：<code>D:\CubeBridge\docs\render\minimal-system-v11.png</code>　·　工程目录：<code>C:\Users\Lenovo\Documents\LCEDA-Pro\projects\CubeBridge 最小系统-v11</code></p>
 
 </main>
 </body>
