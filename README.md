@@ -12,6 +12,12 @@
 
 未开始：复位按键电路、五外设模板（UART/I2C/SPI/按键/LED）、三验闭环的另两验（BOM 与 `main.h` 反查）、真实 `.ioc` 端到端联调。
 
+## 两种用法：EDA 扩展（推荐）/ 命令行
+
+**扩展（在嘉立创里点菜单用）**：`ext/cubebridge/build/dist/cubebridge-minsys_v0.1.2.eext`，装法：高级 → 扩展管理器 → 导入；用法：高级 → CubeBridge → 从 .ioc 生成最小系统…，全程不离开 EDA。说明见 `docs/CubeBridge扩展-安装与使用.md`，实拍图在 `docs/eda/ext/`。
+
+**命令行（批处理/回归测试用）**：下面这套 Python 命令，走 EDA 的外部调用通道。
+
 ## 用法
 
 ```bash

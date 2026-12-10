@@ -3,3 +3,6 @@ __pycache__/
 build/
 out/
 logs/
+ext-sdk/
+ext/cubebridge/node_modules/
+ext/cubebridge/dist/

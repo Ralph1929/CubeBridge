@@ -1,0 +1,56 @@
+{
+	"name": "cubebridge-minsys",
+	"uuid": "cubebridgecubemxminsys0000000000",
+	"displayName": "CubeBridge · CubeMX 转最小系统",
+	"description": "读取 STM32CubeMX 的 .ioc，在嘉立创EDA里直接生成 STM32F103C8T6 最小系统原理图，并自动 DRC 与网表对账。",
+	"version": "0.1.2",
+	"publisher": "CubeBridge",
+	"engines": {
+		"eda": ">=3.2.0"
+	},
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "extension-store",
+		"url": ""
+	},
+	"categories": "Schematic",
+	"keywords": [
+		"CubeMX",
+		"STM32",
+		"Schematic",
+		"Minimum System"
+	],
+	"images": {
+		"logo": "./images/logo.png"
+	},
+	"homepage": "",
+	"bugs": "",
+	"activationEvents": {},
+	"entry": "./dist/index",
+	"dependentExtensions": {},
+	"headerMenus": {
+		"sch": [
+			{
+				"id": "cubebridge-menu",
+				"title": "CubeBridge",
+				"menuItems": [
+					{
+						"id": "cubebridge-generate",
+						"title": "从 .ioc 生成最小系统…",
+						"registerFn": "generateFromIoc"
+					},
+					{
+						"id": "cubebridge-path",
+						"title": "按 .ioc 路径生成…",
+						"registerFn": "generateFromPath"
+					},
+					{
+						"id": "cubebridge-about",
+						"title": "关于 CubeBridge",
+						"registerFn": "about"
+					}
+				]
+			}
+		]
+	}
+}

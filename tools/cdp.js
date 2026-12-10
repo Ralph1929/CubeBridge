@@ -146,6 +146,10 @@ async function main() {
       button: 'none', modifiers: 0
     });
     console.log('WHEEL ' + arg);
+  } else if (cmd === 'type') {
+    // 往当前聚焦的输入框里插文字（中文、路径都行，走 insertText 不走按键模拟）
+    await api.send('Input.insertText', { text: arg });
+    console.log('TYPED ' + arg);
   } else if (cmd === 'dismiss') {
     const out = await evaluate(api, `
       (function () {
