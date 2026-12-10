@@ -58,7 +58,7 @@ npm ci                  # 用 package-lock.json 精确安装，无需全局装�
 npm run build           # → build/dist/cubebridge-minsys_v0.1.2.eext
 ```
 
-打包脚本自建输出目录，不依赖预先存在的空目录。ZIP 条目时间固定，不同机器、不同时间构建出的 `.eext` 字节完全一致，SHA256 为 `006d1bbf22a9ba5dcb820a0c1942e1c51bb3fe8a580b862ab596091a4c75bd7d`。改版本号在 `extension.json` 的 `version`，改菜单在 `headerMenus.sch`，业务逻辑全在 `src/index.ts`。
+打包脚本自建输出目录，不依赖预先存在的空目录。ZIP 条目时间固定，不同机器、不同时间构建出的 `.eext` 字节完全一致，SHA256 为 `806c9e45cde8d3ec592ff596d8ab93505630a9c1214b415be839731b070afacb`。改版本号在 `extension.json` 的 `version`，改菜单在 `headerMenus.sch`，业务逻辑全在 `src/index.ts`。
 
 ## 和开发期 Python 命令行的关系
 

@@ -13,10 +13,10 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
-EXPECTED_SHA256 = "006d1bbf22a9ba5dcb820a0c1942e1c51bb3fe8a580b862ab596091a4c75bd7d"
+EXPECTED_SHA256 = "806c9e45cde8d3ec592ff596d8ab93505630a9c1214b415be839731b070afacb"
 EXPECTED_VERSION = "0.1.2"
 EXPECTED_ENTRIES = {
-    ".edaignore", "extension.json", "dist/index.js", "images/logo.png"
+    "extension.json", "dist/index.js", "images/logo.png"
 }
 
 failures = []
@@ -41,7 +41,7 @@ if pkg.is_file():
     try:
         with zipfile.ZipFile(pkg) as z:
             names = set(n for n in z.namelist() if not n.endswith("/"))
-            check("包内只有 4 个必需文件", names == EXPECTED_ENTRIES, ", ".join(sorted(names)))
+            check("包内只有 3 个必需文件", names == EXPECTED_ENTRIES, ", ".join(sorted(names)))
             check("无 SDK 多语言文档混入", not any("README." in n for n in names))
             # 3. extension.json 可解析、版本一致
             ext = json.loads(z.read("extension.json"))

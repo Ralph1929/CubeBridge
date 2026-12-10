@@ -36,7 +36,7 @@ npm ci                  # 用 package-lock.json 精确装依赖，无需全局�
 npm run build           # 编译并打包 → build/dist/cubebridge-minsys_v0.1.2.eext
 ```
 
-`npm ci` 在全新目录（没有 node_modules）下验证通过；构建脚本自建输出目录，不依赖预先存在的空目录。ZIP 条目时间已固定，**不同机器、不同时间构建出的 `.eext` 字节完全一致**，SHA256 为 `006d1bbf22a9ba5dcb820a0c1942e1c51bb3fe8a580b862ab596091a4c75bd7d`。这一条是可复制传播的关键——别人构建出来的和你发布的是同一个包。
+`npm ci` 在全新目录（没有 node_modules）下验证通过；构建脚本自建输出目录，不依赖预先存在的空目录。ZIP 条目时间已固定，**不同机器、不同时间构建出的 `.eext` 字节完全一致**，SHA256 为 `806c9e45cde8d3ec592ff596d8ab93505630a9c1214b415be839731b070afacb`。这一条是可复制传播的关键——别人构建出来的和你发布的是同一个包。
 
 定版本改 `extension/extension.json` 的 `version`；改菜单改 `headerMenus.sch`；业务逻辑全在 `extension/src/index.ts`。
 

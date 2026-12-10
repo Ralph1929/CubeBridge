@@ -2,6 +2,7 @@
 /config/
 /node_modules/
 /src/
+/.edaignore
 /.gitignore
 /.npmrc
 /package-lock.json
