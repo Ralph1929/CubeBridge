@@ -206,6 +206,17 @@ return { signals: signals, raw: String(text).slice(0, 4000) };
 """
 
 
+def ascii_friendly_name(friendly: str) -> str:
+    """把工程显示名压成纯 ASCII，避免中文名让 createProject 卡死。
+
+    2026-12-11 本地回归实测：显示名带中文时，createProject 会 180 秒超时；
+    换成 ASCII 名走完全流程只花几秒。CLI 对中文名的处理有缺陷，这里做兜底，
+    让调用方传中文也不会踩坑。转换只影响显示名，不影响工程 UUID 和网表。
+    """
+    safe = friendly.encode("ascii", "ignore").decode("ascii").strip()
+    return safe or "CubeBridge"
+
+
 class Builder:
     """把生成动作按顺序打到当前会话的当前页上。"""
 
@@ -220,8 +231,9 @@ class Builder:
         2026-12-09 回归测试发现：已存在同名工程时 createProject 返回 undefined，
         既不报错也不给重复提示，调用方会误以为 CLI 挂了。这里换名重试，
         并把实际使用的显示名记在 last_friendly，便于日志里对得上。
+        2026-12-11 起显示名统一走 ASCII 兜底，避免中文名卡死。
         """
-        actual = friendly
+        actual = ascii_friendly_name(friendly)
         for attempt in (1, 2):
             value = self.cli.invoke(JS_CREATE_PROJECT,
                                     {"friendly": actual, "name": name, "desc": desc})
@@ -230,9 +242,9 @@ class Builder:
                 self.last_friendly = actual
                 return uuid
             if attempt == 1:
-                actual = "{0} {1}".format(friendly, int(time.time()))
+                actual = "{0}-{1}".format(actual, int(time.time()))
         raise GenerateError("createProject 连续两次返回空，工程名 {0} 可能被占用：{1}"
-                            .format(friendly, name))
+                            .format(actual, name))
 
     def new_page(self, project_uuid: str) -> dict:
         return self.cli.invoke(JS_NEW_PAGE, {"uuid": project_uuid})

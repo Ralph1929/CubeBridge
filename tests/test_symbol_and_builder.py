@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cubebridge.builder import Builder, Parts, net_kind_of, pick_pin
+from cubebridge.builder import Builder, Parts, ascii_friendly_name, net_kind_of, pick_pin
 from cubebridge.eda_cli import _extract_json
 from cubebridge.errors import EdaCliError, GenerateError, PinmapError
 from cubebridge.pinmap import PinMap, normalize_symbol_pin_name
@@ -164,6 +164,19 @@ class TestBuilderGuards(unittest.TestCase):
         builder.parts = Parts.load(PARTS)
         with self.assertRaises(GenerateError):
             builder.attach_net("pid", "1", "NET", "wrong")
+
+
+class TestAsciiFriendlyName(unittest.TestCase):
+    """工程显示名兜底：中文名会让 createProject 卡死，必须转成 ASCII 再下发。"""
+
+    def test_chinese_name_becomes_ascii(self):
+        self.assertEqual("CubeBridge", ascii_friendly_name("CubeBridge 最小系统"))
+
+    def test_ascii_name_kept(self):
+        self.assertEqual("CubeBridge S1", ascii_friendly_name("CubeBridge S1"))
+
+    def test_all_chinese_falls_back(self):
+        self.assertEqual("CubeBridge", ascii_friendly_name("最小系统"))
 
 
 class TestExtractJson(unittest.TestCase):
