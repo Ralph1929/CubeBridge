@@ -38,7 +38,10 @@ def normalize_symbol_pin_name(raw_name: str) -> str:
     """
     if not raw_name:
         return ""
-    head = str(raw_name).split(PIN_NAME_SUFFIX_SEPARATOR, 1)[0]
+    head = str(raw_name)
+    # F1: PC13-TAMPER-RTC / F7: PH0/OSC_IN / L4: PA13(JTMS/SWDIO)
+    for sep in (PIN_NAME_SUFFIX_SEPARATOR, "/", "("):
+        head = head.split(sep, 1)[0]
     return head.strip().upper()
 
 
@@ -84,7 +87,11 @@ class PinMap:
         if not source_path.is_file():
             raise PinmapError("找不到映射表：{0}".format(source_path))
         data = json.loads(source_path.read_text(encoding="utf-8"))
+        return cls.load_from_dict(data)
 
+    @classmethod
+    def load_from_dict(cls, data: dict) -> "PinMap":
+        """从字典构造映射表（供芯片库动态生成使用，不落盘）。"""
         pins: Dict[str, PinDef] = {}
         for item in data.get("pins", []):
             name = item.get("name", "")
@@ -110,8 +117,15 @@ class PinMap:
         return pinmap
 
     def _assert_self_consistent(self) -> None:
-        """第一重自检：脚号在范围内、不重复、kind 合法。数据错就不能往下走。"""
-        low, high = VALID_SYMBOL_PIN_RANGE
+        """第一重自检：脚号在范围内、不重复、kind 合法。数据错就不能往下走。
+
+        范围按本芯片实际最大脚号推断（LQFP48 到 LQFP100/144 都支持），
+        不再写死 (1,48)——写死会让 F4/F7/H7 的大封装全部误判为非法。
+        """
+        high = max((pin.symbol_pin for pin in self.pins.values()), default=0)
+        low = 1
+        if high < low:
+            raise PinmapError("映射表 {0} 没有任何有效脚号".format(self.chip))
         used: Dict[int, str] = {}
         for name, pin in self.pins.items():
             if pin.kind not in VALID_KINDS:

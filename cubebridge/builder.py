@@ -289,6 +289,40 @@ def pick_pin(placed: dict, wanted: str) -> str:
                         .format(placed["name"], wanted, names))
 
 
+def resolve_pin_number(placed: dict, wanted: str, pinmap=None) -> str:
+    """把模板里的逻辑脚名解析成符号上的引脚号。
+
+    背景：立创符号的电源脚命名不统一——F103C8T6 用 VDD_1/2/3，
+    F407VET6 用多个同名的 VDD。模板脚名来自 CubeMX 库（按重复次数编号
+    VDD_1/2/3），直接用名字匹配在 F407 上找不到，或匹配到错误的脚。
+
+    策略：
+      1. 逻辑名能在符号上唯一匹配 → 用匹配结果；
+      2. 匹配不到（或匹配到多个）→ 用 pinmap 里该逻辑名的物理脚号，
+         直接按脚号定位。脚号来自 ST 官方数据库，不是猜测。
+    """
+    matches = [p for p in placed["pins"]
+               if normalize_symbol_pin_name(p["name"]) == wanted.upper()]
+    if len(matches) == 1:
+        return str(matches[0]["n"])
+    if pinmap is not None and wanted in pinmap.pins:
+        wanted_no = str(pinmap.pins[wanted].symbol_pin)
+        for pin in placed["pins"]:
+            if str(pin["n"]) == wanted_no:
+                return wanted_no
+        # 立创符号可能隐藏电源脚（F407VET6 实测就没有 VDD/VSS 引脚），
+        # 这种脚靠符号的隐式电源网络处理，跳过而不是让整个生成失败。
+        if wanted.startswith(("VDD", "VSS", "VBAT")):
+            return ""
+        raise GenerateError("符号 {0} 上没有脚号 {1}（来自芯片库）"
+                            .format(placed["name"], wanted_no))
+    if matches:
+        raise GenerateError("符号 {0} 上有多个脚叫 {1}，但没有芯片库脚号可区分"
+                            .format(placed["name"], wanted))
+    raise GenerateError("器件 {0} 上找不到 {1}，映射表里也没有对应脚号"
+                        .format(placed["name"], wanted))
+
+
 #: 最小系统要接的网络：脚名 → (网络名, 网络类型)
 #: VDDA/VSSA 是 ADC 的独立供电对，数据手册要求必须接到 3V3/GND；
 #: 漏接时 ADC 不工作，且 ERC 不一定报 error，所以这里显式接上（2026-12-22 补）。
@@ -371,11 +405,110 @@ def net_kind_of(net: str) -> str:
     return "port"
 
 
-def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> dict:
-    """生成 F103C8T6 最小系统页：电源、地、复位、BOOT0、晶振、SWD 引出。
+@dataclass
+class MinimalTemplate:
+    """一棵芯片的最小系统模板。所有固定脚都从 CubeMX 库反查，不写死。"""
 
-    返回的是"生成事实"，包括工程 uuid、页面 uuid、每步结果与网表对账结论。
+    chip: str
+    mcu_nets: tuple
+    layout: tuple
+    peripheral_nets: dict
+    expected_pin_count: dict
+
+    @property
+    def template_pins(self):
+        return {pin for pin, _, _ in self.mcu_nets}
+
+    @property
+    def template_nets(self):
+        return {net for _, net, _ in self.mcu_nets}
+
+
+#: 默认模板（F103C8T6 LQFP48）：保持历史行为，现有测试与真机结果都基于它
+DEFAULT_TEMPLATE = MinimalTemplate(
+    chip="STM32F103C8T6",
+    mcu_nets=MINIMAL_MCU_NETS,
+    layout=MINIMAL_LAYOUT,
+    peripheral_nets=MINIMAL_PERIPHERAL_NETS,
+    expected_pin_count=MINIMAL_EXPECTED_PIN_COUNT,
+)
+
+
+def minimal_template_from_chip(chip_info) -> MinimalTemplate:
+    """从 CubeMX 芯片信息动态生成最小系统模板。
+
+    固定脚（晶振/SWD/NRST/BOOT0/电源/地）由 chipdb 的官方信号解析提供；
+    外围件布局沿用 F103 验证过的两列结构，但去耦数量按实际 VDD 组数扩展。
+    找不到的固定脚跳过并在模板里留空，不猜、不硬塞 F103 脚名。
     """
+    pins = chip_info.minimum_system_pins()
+    mcu_nets = []
+
+    # 电源与地：VDD/VSS 按实际组数逐个接，VDDA/VSSA/VBAT 单独接
+    for name in pins["vdd"]:
+        mcu_nets.append((name, "3V3", "power"))
+    for name in pins["vdda"]:
+        mcu_nets.append((name, "3V3", "power"))
+    for name in pins["vbat"]:
+        mcu_nets.append((name, "3V3", "power"))
+    for name in pins["vss"]:
+        mcu_nets.append((name, "GND", "ground"))
+    for name in pins["vssa"]:
+        mcu_nets.append((name, "GND", "ground"))
+
+    # 复位、BOOT、晶振、SWD：各有则接，缺失留空（由上层告警）
+    if pins["nrst"]:
+        mcu_nets.append((pins["nrst"], "NRST", "port"))
+    if pins["boot0"]:
+        mcu_nets.append((pins["boot0"], "BOOT0", "port"))
+    if pins["osc_in"]:
+        mcu_nets.append((pins["osc_in"], "OSC_IN", "port"))
+    if pins["osc_out"]:
+        mcu_nets.append((pins["osc_out"], "OSC_OUT", "port"))
+    if pins["swdio"]:
+        mcu_nets.append((pins["swdio"], "SWDIO", "port"))
+    if pins["swclk"]:
+        mcu_nets.append((pins["swclk"], "SWCLK", "port"))
+
+    # 外围件：上拉/下拉/晶振/负载电容固定，去耦按 VDD+VDDA 数量扩展
+    layout = [
+        ("res_10k", 180, 100),
+        ("res_10k", 180, 180),
+        ("xtal_8m", 830, 520),
+        ("cap_22p", 830, 440),
+        ("cap_22p", 830, 360),
+    ]
+    peripheral_nets = {
+        "res_10k@180,100": ("NRST", "3V3"),
+        "res_10k@180,180": ("BOOT0", "GND"),
+        "xtal_8m@830,520": ("OSC_IN", "OSC_OUT"),
+        "cap_22p@830,440": ("OSC_IN", "GND"),
+        "cap_22p@830,360": ("OSC_OUT", "GND"),
+    }
+    decouple_count = len(pins["vdd"]) + len(pins["vdda"])
+    for index in range(decouple_count):
+        y = 260 + 80 * index
+        layout.append(("cap_100n", 180, y))
+        peripheral_nets["cap_100n@180,{0}".format(y)] = ("3V3", "GND")
+
+    return MinimalTemplate(
+        chip=chip_info.mcu_name,
+        mcu_nets=tuple(mcu_nets),
+        layout=tuple(layout),
+        peripheral_nets=peripheral_nets,
+        expected_pin_count=compute_expected_pin_count(
+            mcu_nets, layout, peripheral_nets),
+    )
+
+
+def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str,
+                         template: MinimalTemplate = None, pinmap=None) -> dict:
+    """生成最小系统页：电源、地、复位、BOOT0、晶振、SWD 引出。
+
+    template 为空时用 F103 默认模板（历史行为）；传 chipdb 生成的动态模板
+    则支持任意 STM32 芯片。返回生成事实与网表对账结论。
+    """
+    tpl = template or DEFAULT_TEMPLATE
     builder = Builder(cli)
     builder.parts = Parts.load(parts_path)
 
@@ -388,8 +521,13 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
     # 同一条边上的相邻引脚如果外拉长度一样，网络标签的文字会挤在同一行
     # （实测 VDD_2 与 PA14 两行标签叠成 "SW3V3K"），按同边序号的奇偶把长度交错开。
     targets = []
-    for pin_name, net, kind in MINIMAL_MCU_NETS:
-        targets.append((pick_pin(mcu, pin_name), pin_name, net, kind))
+    skipped_pins = []
+    for pin_name, net, kind in tpl.mcu_nets:
+        pin_no = resolve_pin_number(mcu, pin_name, pinmap)
+        if not pin_no:
+            skipped_pins.append(pin_name)   # 符号隐藏的电源脚，靠隐式网络
+            continue
+        targets.append((pin_no, pin_name, net, kind))
 
     by_side = {}
     for pin_no, pin_name, net, kind in targets:
@@ -414,11 +552,11 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
         steps.append({"step": "mcu_net", "pin": pin_name, "pinNo": pin_no, "net": net})
 
     placed_peripherals = []
-    for key, x, y in MINIMAL_LAYOUT:
+    for key, x, y in tpl.layout:
         placed = builder.place(key, x, y)
         placed_peripherals.append({"key": key, "x": x, "y": y, "pid": placed["pid"], "name": placed["name"]})
         slot = "{0}@{1},{2}".format(key, x, y)
-        nets = MINIMAL_PERIPHERAL_NETS[slot]
+        nets = tpl.peripheral_nets[slot]
         for index, net in enumerate(nets, start=1):
             builder.attach_net(placed["pid"], str(index), net, net_kind_of(net))
         steps.append({"step": "peripheral", "key": key, "pid": placed["pid"], "nets": list(nets)})
@@ -430,8 +568,13 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
     for signal in netlist["signals"]:
         actual[signal["net"]] = len(signal["pins"])
 
+    # 符号隐藏电源脚时（如 F407），期望数要按实际接上的脚重算，
+    # 否则拿完整模板数去对账会误报不符合。
+    expected_count = compute_expected_pin_count(
+        [(n, net, kind) for _, n, net, kind in targets], tpl.layout, tpl.peripheral_nets)
+
     mismatches = []
-    for net, expected in MINIMAL_EXPECTED_PIN_COUNT.items():
+    for net, expected in expected_count.items():
         got = actual.get(net)
         if got != expected:
             mismatches.append({"net": net, "expected": expected, "actual": got})
@@ -440,19 +583,21 @@ def build_minimal_system(cli: EdaCli, parts_path, friendly: str, name: str) -> d
         "projectUuid": project_uuid,
         "projectFriendly": builder.last_friendly or friendly,
         "page": page,
+        "chip": tpl.chip,
+        "skippedPins": skipped_pins,
         "mcu": mcu,
         "peripherals": placed_peripherals,
         "steps": steps,
         "erc": erc,
         "nets": {s["net"]: s["pins"] for s in netlist["signals"]},
         "netPinCount": actual,
-        "expectedPinCount": MINIMAL_EXPECTED_PIN_COUNT,
+        "expectedPinCount": expected_count,
         "mismatches": mismatches,
         "ok": not mismatches,
     }
 
 
-def extra_nets_from_contract(contract) -> list:
+def extra_nets_from_contract(contract, template: MinimalTemplate = None) -> list:
     """从 .ioc 契约里提取需要额外引出的信号。
 
     最小系统模板自己已经接了电源、地、NRST、BOOT0、晶振、SWD 这些网络，
@@ -461,8 +606,9 @@ def extra_nets_from_contract(contract) -> list:
 
     返回 [(脚名, 网络名), ...]，按脚名排序保证生成结果可复现。
     """
-    template_pins = {pin for pin, _, _ in MINIMAL_MCU_NETS}
-    template_nets = {net for _, net, _ in MINIMAL_MCU_NETS}
+    tpl = template or DEFAULT_TEMPLATE
+    template_pins = tpl.template_pins
+    template_nets = tpl.template_nets
     extras = []
     for name, entry in contract.configured_pins().items():
         if name in template_pins:
@@ -480,14 +626,16 @@ def extra_nets_from_contract(contract) -> list:
 
 
 def build_from_ioc(cli: EdaCli, contract, parts_path, friendly: str, name: str,
-                   ioc_source: str = "") -> dict:
+                   ioc_source: str = "", template: MinimalTemplate = None,
+                   pinmap=None) -> dict:
     """按 .ioc 契约生成原理图：先铺最小系统模板，再补用户配置的信号端口。
 
     这是赛事"真实接入 .eprj3 工程数据"的主路径：输入是 CubeMX 的 .ioc，
     输出是 EDA 里新建的 .eprj3 工程、DRC 结果和 PADS 网表逐网络对账。
     """
-    result = build_minimal_system(cli, parts_path, friendly, name)
-    extras = extra_nets_from_contract(contract)
+    tpl = template or DEFAULT_TEMPLATE
+    result = build_minimal_system(cli, parts_path, friendly, name, template=tpl, pinmap=pinmap)
+    extras = extra_nets_from_contract(contract, template=tpl)
     result["iocSource"] = ioc_source
     result["extraNets"] = extras
 

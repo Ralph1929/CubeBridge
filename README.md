@@ -81,20 +81,34 @@ python -m cubebridge advice samples/s2_uart_i2c.ioc --json   # 从 .ioc 动态�
 
 扩展源码在 `extension/`，`npm ci && npm run build` 可复现构建出字节一致的包。安装与使用见 `docs/CubeBridge扩展-安装与使用.md`，界面实拍见 `docs/CubeBridge扩展-在嘉立创里的工作流程.html`。
 
+## 芯片支持（全系列自动适配）
+
+从 **STM32CubeMX 官方数据库**自动读取芯片信息，不是手工建表：`.ioc` 里的 `Mcu.Name` 直接对应 `db/mcu/*.xml` 文件名，解析 `<Pin Position Type>` 与 `<Signal>` 后动态生成引脚映射表和最小系统模板。
+
+- 本机实测 CubeMX 数据库含 **2126 颗** STM32，其中 **1229 颗**有数字脚号、可直接生成（LQFP/QFN/TSSOP 等主流封装）；894 颗 BGA/WLCSP 球位封装因脚号是 `A1/B2` 形式、无法在符号上按 pinNumber 定位，明确跳过。
+- 已实测跨系列：F103C8T6(LQFP48) → F407VET6(LQFP100) 真机生成全通过；G0/L4/F7 的固定脚（晶振/SWD）也按官方库正确反查。
+- 换芯片只需在 `.ioc` 里选好型号，并提供该芯片的器件注册表（`--parts`，含立创 C 号）；**C 号属于采购属性，不猜测**。
+
+```bash
+# 用 F407 器件表生成（样例）
+python -m cubebridge generate samples/s4_f407vg.ioc \
+  --parts data/parts_f407vet6.json --friendly CubeBridgeF407 --json
+```
+
 ## 能力边界
 
-只支持 STM32F103C8T6 / LQFP48。只生成原理图，不做 PCB 布线、不做反向同步。外设只引网络名，不摆上拉、不画接口电路；不生成复位按键、BOOT0 跳线、SWD 排针完整电路。EDA 半离线状态下器件库不可用，完整出图需联网。
+只生成原理图，不做 PCB 布线、不做反向同步。外设只引网络名，不摆上拉、不画接口电路。BGA/WLCSP 球位封装不支持；部分立创符号隐藏电源脚（如 F407），这类脚靠符号的隐式电源网络，不在图上显式连接。EDA 半离线状态下器件库不可用，完整出图需联网。需设置 `STM32CUBEMX_PATH` 指向 CubeMX 安装目录（或自动探测 F:/STM32CubeMX 等常见位置）；库不可用时退回 F103 默认模板。
 
 ## 目录
 
 ```
-cubebridge/     解析、映射、生成器、CLI 桥（交付主体）
-tests/          46 个单测 + acceptance/ 三个端到端案例
+cubebridge/     解析、映射、生成器、CLI 桥；chipdb.py 读 CubeMX 官方库（全系列数据源）
+tests/          85 个单测（含跨系列）+ acceptance/ 三个端到端案例
 extension/      EDA 扩展源码（辅助入口，可复现构建）
 dist/           发布的 .eext 安装包
 release/        自包含发布包与自检脚本
-samples/        三份 .ioc 样例
-data/           引脚映射表与器件 C 号注册表
+samples/        四份 .ioc 样例（含 F407 跨系列）
+data/           引脚映射表与器件 C 号注册表（含 F407）
 docs/           验收表、实测记录、安装说明、界面实拍
 ```
 

@@ -136,23 +136,43 @@ def cmd_generate(args) -> int:
         _print_issues(errors)
         return 1
 
+    # 按 .ioc 的 Mcu.Name 查 CubeMX 官方库，动态生成该芯片的 pinmap 与最小系统模板。
+    # 库不可用时退回 F103 默认模板，保证离线环境仍能跑历史案例。
+    from .builder import DEFAULT_TEMPLATE, minimal_template_from_chip
+    from .chipdb import ChipDb
+    from .ioc_parser import get_chip_db
+    db = get_chip_db()
+    chip_info = db.find(contract.mcu_name) if db is not None else None
+    dynamic_pinmap = None
+    if chip_info is not None:
+        template = minimal_template_from_chip(chip_info)
+        dynamic_pinmap = chip_info.to_pinmap()
+    else:
+        template = DEFAULT_TEMPLATE
+
     name = args.name or "cubebridge-{0}".format(int(time.time()))
     cli = EdaCli(exe_path=args.eda, timeout_ms=args.timeout)
     try:
         result = build_from_ioc(cli, contract, args.parts, args.friendly, name,
-                                ioc_source=args.ioc)
+                                ioc_source=args.ioc, template=template,
+                                pinmap=PinMap.load_from_dict(dynamic_pinmap)
+                                if dynamic_pinmap is not None else None)
     finally:
         cli.cleanup()
         cli.stop()
 
     # 反向一致性检查：把 .ioc 契约与最终网表逐网络对账，形成闭环。
-    # 这是"双向协同"区别于普通转换器的关键：生成之后还能验证配置被正确落实。
-    from .builder import MINIMAL_EXPECTED_PIN_COUNT
-    from .pinmap import PinMap
+    # pinmap 优先用芯片库动态生成的；显式 --pinmap 参数覆盖之。
     from .verification import compare_contract_to_netlist
-    pinmap_path = getattr(args, "pinmap", None) or str(DEFAULT_PINMAP)
+    pinmap_path = getattr(args, "pinmap", None)
+    if pinmap_path and pinmap_path != str(DEFAULT_PINMAP):
+        pinmap = PinMap.load(pinmap_path)
+    elif dynamic_pinmap is not None:
+        pinmap = PinMap.load_from_dict(dynamic_pinmap)
+    else:
+        pinmap = PinMap.load(str(DEFAULT_PINMAP))
     verification = compare_contract_to_netlist(
-        contract, PinMap.load(pinmap_path), result["nets"], MINIMAL_EXPECTED_PIN_COUNT)
+        contract, pinmap, result["nets"], result["expectedPinCount"])
     result["verification"] = verification
 
     if args.json:

@@ -78,14 +78,26 @@ class TestBadSamples(unittest.TestCase):
         self.assertIn("COUNT_MISMATCH", self._codes(bad))
 
     def test_unsupported_chip(self):
-        """芯片不在支持范围要报错，不能继续往下生成。"""
-        bad = _rewrite(self.tmpdir, S1, "Mcu.CPN=STM32F103C8T6", "Mcu.CPN=STM32F407VET6")
+        """Mcu.Name 不在 CubeMX 芯片库里要报错。
+
+        2026-12-22 起支持范围改为查库（2126 颗全系列），旧的 CPN 白名单已移除：
+        仅改 CPN 不再报错（F407 是库内芯片），必须改 Mcu.Name 成库里没有的名字。
+        """
+        bad = _rewrite(self.tmpdir, S1, "Mcu.Name=STM32F103C(8-B)Tx",
+                       "Mcu.Name=STM32NOPE999XX")
         self.assertIn("MCU_UNSUPPORTED", self._codes(bad))
 
-    def test_unsupported_package(self):
-        """封装不在支持范围要报错。"""
+    def test_other_family_chip_passes(self):
+        """换一颗F4芯片（CPN 与 Name 都改）应通过——证明不再锁死 F103。"""
+        bad = _rewrite(self.tmpdir, S1, "Mcu.CPN=STM32F103C8T6", "Mcu.CPN=STM32F407VET6")
+        bad = _rewrite(self.tmpdir, bad, "Mcu.Name=STM32F103C(8-B)Tx",
+                       "Mcu.Name=STM32F407V(E-G)Tx")
+        self.assertNotIn("MCU_UNSUPPORTED", self._codes(bad))
+
+    def test_package_follows_chip_db(self):
+        """封装由芯片库决定，.ioc 里的 Package 字段不再做白名单拦截。"""
         bad = _rewrite(self.tmpdir, S1, "Mcu.Package=LQFP48", "Mcu.Package=LQFP64")
-        self.assertIn("PACKAGE_UNSUPPORTED", self._codes(bad))
+        self.assertNotIn("PACKAGE_UNSUPPORTED", self._codes(bad))
 
     def test_unverified_cubemx_version_is_warning(self):
         """白名单外的 CubeMX 版本只告警，不硬拒——这是 2026-12-09 确认的口径。"""

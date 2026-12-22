@@ -127,11 +127,23 @@ class TestBrokenPinmapFile(unittest.TestCase):
         with self.assertRaises(PinmapError):
             PinMap.load(self._write(mutate))
 
-    def test_symbol_pin_out_of_range(self):
-        def mutate(data):
-            data["pins"][0]["symbol_pin"] = 49
+    def test_symbol_pin_nonpositive_rejected(self):
+        """脚号必须为正整数；范围按芯片封装动态推断，但 0/负数永远非法。"""
+        def mutate(d):
+            d["pins"][0]["symbol_pin"] = 0
         with self.assertRaises(PinmapError):
             PinMap.load(self._write(mutate))
+
+    def test_large_package_allowed(self):
+        """LQFP100 的 100 号脚应合法——旧代码写死 (1,48) 会误拒。"""
+        import json as _json
+        data = _json.loads(PINMAP.read_text(encoding="utf-8"))
+        first_name = data["pins"][0]["name"]
+
+        def mutate(d):
+            d["pins"][0]["symbol_pin"] = 100
+        pinmap = PinMap.load(self._write(mutate))
+        self.assertEqual(100, pinmap.symbol_pin_of(first_name))
 
     def test_illegal_kind(self):
         def mutate(data):

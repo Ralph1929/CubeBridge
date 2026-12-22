@@ -21,9 +21,24 @@ SUPPORTED_FILE_VERSIONS = ("6",)
 #: 已实测验证过的 CubeMX 版本；不在名单里只告警，不硬拒
 VERIFIED_CUBEMX_VERSIONS = ("6.17.0",)
 
-#: 本项目支持的目标芯片与封装
-SUPPORTED_MCU_CPN = ("STM32F103C8T6",)
-SUPPORTED_PACKAGE = ("LQFP48",)
+#: 芯片支持范围：从 CubeMX 官方数据库动态判定，不再写死单颗芯片。
+#: 库不可用时降级为"仅告警"，避免断网/换机器时所有 .ioc 都解析失败。
+from .chipdb import ChipDb  # noqa: E402  （放在常量后，避免与下方正则定义交错）
+
+_CHIP_DB = None
+_CHIP_DB_TRIED = False
+
+
+def get_chip_db():
+    """懒加载芯片库；失败返回 None，只告警不硬拒。"""
+    global _CHIP_DB, _CHIP_DB_TRIED
+    if not _CHIP_DB_TRIED:
+        _CHIP_DB_TRIED = True
+        try:
+            _CHIP_DB = ChipDb.discover()
+        except Exception:
+            _CHIP_DB = None
+    return _CHIP_DB
 
 PIN_KEY_RE = re.compile(r"^(P[A-D]\d{1,2})\.(Signal|Mode|GPIO_Label|Locked|GPIOParameters)$")
 PIN_NAME_RE = re.compile(r"^P[A-D]\d{1,2}$")
@@ -160,18 +175,32 @@ def _check_version(contract: Contract) -> List[Issue]:
 
 
 def _check_target(contract: Contract) -> List[Issue]:
-    """芯片与封装必须在第一版支持范围内，否则后面全白做。"""
+    """按 CubeMX 官方芯片库判定支持范围：命中即支持，未命中告警。
+
+    判据优先用 Mcu.Name（.ioc 里就是芯片库 XML 文件名，精确匹配），
+    CPN 只做兜底提示。库本身不可用时不阻断解析。
+    """
     issues: List[Issue] = []
-    if contract.mcu_cpn not in SUPPORTED_MCU_CPN:
-        issues.append(Issue("error", "MCU_UNSUPPORTED",
-                            "Mcu.CPN={0} 不在支持范围 {1}"
-                            .format(contract.mcu_cpn or "(缺失)",
-                                    "/".join(SUPPORTED_MCU_CPN))))
-    if contract.package not in SUPPORTED_PACKAGE:
-        issues.append(Issue("error", "PACKAGE_UNSUPPORTED",
-                            "Mcu.Package={0} 不在支持范围 {1}"
-                            .format(contract.package or "(缺失)",
-                                    "/".join(SUPPORTED_PACKAGE))))
+    db = get_chip_db()
+    if db is None:
+        issues.append(Issue("warning", "CHIP_DB_UNAVAILABLE",
+                            "找不到 CubeMX 芯片库，跳过芯片支持性检查；"
+                            "请设置 STM32CUBEMX_PATH 指向 CubeMX 安装目录"))
+        return issues
+
+    mcu_name = (contract.mcu_name or "").strip()
+    if mcu_name and db.find(mcu_name) is not None:
+        return issues  # 精确命中，芯片与封装都天然匹配（XML 自带 Package）
+
+    # 没有 Mcu.Name 时按 CPN 模糊找
+    if not mcu_name and db.find_by_cpn(contract.mcu_cpn) is not None:
+        return issues
+
+    issues.append(Issue("error", "MCU_UNSUPPORTED",
+                        "芯片库里找不到 {0}（CPN={1} / Package={2}）；"
+                        "当前库含 {3} 颗 STM32，请确认 CubeMX 版本与 .ioc 来源"
+                        .format(mcu_name or "(缺 Mcu.Name)", contract.mcu_cpn or "(缺失)",
+                                contract.package or "(缺失)", len(db))))
     return issues
 
 

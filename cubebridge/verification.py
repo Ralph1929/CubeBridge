@@ -50,6 +50,12 @@ def expected_signal_bindings(contract: Contract, pinmap: PinMap) -> Dict[str, st
     """
     bindings = {}
     for entry in contract.configured_pins().values():
+        signal = (entry.signal or "").strip()
+        # 通用 GPIO 模式（GPIO_Output/GPIO_Input/GPIO_Analog）没有具体网络名，
+        # 生成器也不会为未命名的普通 GPIO 引出端口，对账时必须跳过，
+        # 否则换芯片后残留的 GPIO 配置会被误报为缺失网络。
+        if signal.startswith("GPIO_") and not (entry.label or "").strip():
+            continue
         net = signal_to_net(entry.signal, entry.label)
         if net:
             bindings[net] = net

@@ -1,0 +1,31 @@
+{
+  "chip": "STM32F407VET6",
+  "note": "器件 C 号全部在 2026-12-09 用本地库 lib_Device.search 实测命中，实测返回的 name 与封装一并记下，作为生成时的二次校验；代码里不许写死 C 号。",
+  "parts": {
+    "mcu": {
+      "cnum": "C28730",
+      "expect_name": "STM32F407VET6",
+      "expect_footprint": "LQFP-100"
+    },
+    "res_10k": {
+      "cnum": "C25804",
+      "expect_name": "0603WAF1002T5E",
+      "expect_footprint": "R0603"
+    },
+    "cap_100n": {
+      "cnum": "C14663",
+      "expect_name": "CC0603KRX7R9BB104",
+      "expect_footprint": "C0603"
+    },
+    "cap_22p": {
+      "cnum": "C140958",
+      "expect_name": "C0603C220J2GAC7867",
+      "expect_footprint": "C0603"
+    },
+    "xtal_8m": {
+      "cnum": "C12674",
+      "expect_name": "X49SM8MSD2SC",
+      "expect_footprint": "CRYSTAL-SMD_L11.5-W4.8-LS12.7"
+    }
+  }
+}
