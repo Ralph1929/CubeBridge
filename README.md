@@ -13,7 +13,7 @@
 要求：Python 3、嘉立创EDA专业版 ≥4.1.70（CLI 能力从该版本起提供）。
 
 ```bash
-git clone <仓库地址> CubeBridge
+git clone https://github.com/Ralph1929/CubeBridge.git
 cd CubeBridge
 python -m cubebridge generate samples/s2_uart_i2c.ioc --json
 ```
@@ -46,7 +46,11 @@ python -m cubebridge generate samples/s3_spi_key.ioc --json    # SPI+按键：14
 
 也可 `python tests/acceptance/run_all.py` 一键跑（连续建工程偶发卡住，遇到就逐条跑）。实测记录与判定标准见 `docs/验收案例实测记录.md`，目标验收表见 `docs/目标验收表.md`。演示视频见 `docs/demo.avi`（22 秒，展示使用场景、实际操作、运行结果）。
 
-单元测试 46 个：`python -m unittest discover -s tests -t .`
+单元测试 49 个：`python -m unittest discover -s tests -t .`
+
+## 赛事信息
+
+本项目参加嘉立创EDA「AI驱动硬件开发工具生态热身赛」工具生态赛道 · `#嘉立创EDA AI生态热身赛`
 
 ## CLI 是怎么接入的
 
