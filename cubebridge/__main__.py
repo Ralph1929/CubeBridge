@@ -65,6 +65,30 @@ def cmd_check(args) -> int:
     return 1 if errors else 0
 
 
+def cmd_advice(args) -> int:
+    """根据 .ioc 契约动态生成 CubeMX 配置优化提示。"""
+    from .advice import generate_advice
+
+    contract, issues = parse_ioc(args.ioc)
+    errors = [item for item in issues if item.level == "error"]
+    if errors:
+        _print_issues(errors)
+        return 1
+
+    result = generate_advice(contract)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("来源 .ioc：{0}".format(result["source"]))
+        print("芯片 {0} / 封装 {1}，共 {2} 条建议\n".format(
+            result["mcu"], result["package"], result["count"]))
+        for index, item in enumerate(result["advice"], start=1):
+            print("{0}. [{1}] {2}".format(index, item["tag"], item["title"]))
+            print("   {0}".format(item["detail"]))
+            print("   依据：{0}\n".format("；".join(item["basis"])))
+    return 0
+
+
 def cmd_minimal(args) -> int:
     """生成最小系统页，跑 ERC 与网表对账。"""
     from .builder import build_minimal_system
@@ -159,6 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, handler, help_text in (
         ("parse", cmd_parse, "解析 .ioc 并输出引脚契约表"),
         ("check", cmd_check, "解析后用映射表做三重断言"),
+        ("advice", cmd_advice, "根据 .ioc 配置生成 CubeMX 优化提示"),
     ):
         item = sub.add_parser(name, help=help_text)
         item.add_argument("ioc", help=".ioc 文件路径")
