@@ -121,6 +121,16 @@ def cmd_generate(args) -> int:
         cli.cleanup()
         cli.stop()
 
+    # 反向一致性检查：把 .ioc 契约与最终网表逐网络对账，形成闭环。
+    # 这是"双向协同"区别于普通转换器的关键：生成之后还能验证配置被正确落实。
+    from .builder import MINIMAL_EXPECTED_PIN_COUNT
+    from .pinmap import PinMap
+    from .verification import compare_contract_to_netlist
+    pinmap_path = getattr(args, "pinmap", None) or str(DEFAULT_PINMAP)
+    verification = compare_contract_to_netlist(
+        contract, PinMap.load(pinmap_path), result["nets"], MINIMAL_EXPECTED_PIN_COUNT)
+    result["verification"] = verification
+
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -135,7 +145,10 @@ def cmd_generate(args) -> int:
         for item in result["mismatches"]:
             print("对不上：{0} 期望 {1} 脚，实测 {2} 脚"
                   .format(item["net"], item["expected"], item["actual"]))
-    return 0 if result["ok"] else 1
+        v = result["verification"]
+        print("契约反向对账：{0}（检查 {1} 个信号）".format(
+            "通过" if v["ok"] else "失败", v["checked"]))
+    return 0 if (result["ok"] and result["verification"]["ok"]) else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -166,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("ioc", help="STM32CubeMX 存出的 .ioc 路径")
     generate.add_argument("--eda", default=None, help="lceda-pro.exe 路径，缺省自动探测")
     generate.add_argument("--parts", default=str(DEFAULT_PARTS), help="器件注册表 JSON 路径")
+    generate.add_argument("--pinmap", default=str(DEFAULT_PINMAP), help="引脚映射表 JSON 路径（反向对账用）")
     generate.add_argument("--friendly", default="CubeBridge Minsys", help="工程友好名（纯 ASCII，中文名会让 createProject 卡死）")
     generate.add_argument("--name", default=None, help="工程名，缺省按时间戳生成")
     generate.add_argument("--timeout", type=int, default=300000, help="单条命令超时毫秒（赛事版 CLI 单条可达 50s+，180s 偏紧）")
