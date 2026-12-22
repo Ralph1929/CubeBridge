@@ -1,6 +1,6 @@
 # CubeBridge
 
-把 STM32CubeMX 的 `.ioc` 当唯一事实源，通过**嘉立创EDA专业版 CLI** 在 EDA 里生成原理图工程，并自动跑 DRC 与 PADS 网表对账。
+把 STM32CubeMX 的 `.ioc` 当唯一事实源，通过**嘉立创EDA专业版 CLI** 在 EDA 里生成原理图工程，并自动跑 DRC 与 PADS 网表对账。生成后还能反向对账：把 `.ioc` 契约与最终网表逐网络比对，形成双向闭环；并可从配置动态给出 CubeMX 优化提示。
 
 本项目参加嘉立创EDA「AI驱动硬件开发工具生态热身赛」工具生态赛道。核心是**实质接入 `lceda-pro` CLI 与 `.eprj3` 工程数据**：所有操作都在 EDA 进程内执行官方接口，不是预设结果的演示。
 
@@ -46,7 +46,19 @@ python -m cubebridge generate samples/s3_spi_key.ioc --json    # SPI+按键：14
 
 也可 `python tests/acceptance/run_all.py` 一键跑（连续建工程偶发卡住，遇到就逐条跑）。实测记录与判定标准见 `docs/验收案例实测记录.md`，目标验收表见 `docs/目标验收表.md`。演示视频见 `docs/demo.avi`（22 秒，展示使用场景、实际操作、运行结果）。
 
-单元测试 49 个：`python -m unittest discover -s tests -t .`
+单元测试 69 个：`python -m unittest discover -s tests -t .`
+
+## 双向闭环：反向对账与优化提示
+
+生成之后还能验证配置是否被正确落实：
+
+```bash
+python -m cubebridge advice samples/s2_uart_i2c.ioc --json   # 从 .ioc 动态给出 CubeMX 优化建议
+```
+
+`generate` 的输出里含 `verification` 字段：把 `.ioc` 契约与最终网表逐网络比对，检查每个配置信号都落到了对应网络、模板网络脚数正确。退出码会同时反映生成对账与反向对账的结果——这就是立项承诺的"双向协同"，区别于普通单向转换器。
+
+优化提示（`advice`）由配置动态推导，每条附具体引脚依据：I2C 重映射余地、USART 选型取舍、PA5 与 SPI1 潜在冲突、SWD 排针、NRST/BOOT0 硬件必备、HSE 晶振匹配。不是套模板的空话。
 
 ## 赛事信息
 
