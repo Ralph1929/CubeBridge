@@ -158,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
     minimal.add_argument("--parts", default=str(DEFAULT_PARTS), help="器件注册表 JSON 路径")
     minimal.add_argument("--friendly", default="CubeBridge Minsys", help="工程友好名（纯 ASCII，中文名会让 createProject 卡死）")
     minimal.add_argument("--name", default=None, help="工程名（字母数字中划线），缺省按时间戳生成")
-    minimal.add_argument("--timeout", type=int, default=180000, help="单条命令超时毫秒")
+    minimal.add_argument("--timeout", type=int, default=300000, help="单条命令超时毫秒（赛事版 CLI 单条可达 50s+，180s 偏紧）")
     minimal.add_argument("--json", action="store_true", help="以 JSON 输出")
     minimal.set_defaults(handler=cmd_minimal)
 
@@ -168,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("--parts", default=str(DEFAULT_PARTS), help="器件注册表 JSON 路径")
     generate.add_argument("--friendly", default="CubeBridge Minsys", help="工程友好名（纯 ASCII，中文名会让 createProject 卡死）")
     generate.add_argument("--name", default=None, help="工程名，缺省按时间戳生成")
-    generate.add_argument("--timeout", type=int, default=180000, help="单条命令超时毫秒")
+    generate.add_argument("--timeout", type=int, default=300000, help="单条命令超时毫秒（赛事版 CLI 单条可达 50s+，180s 偏紧）")
     generate.add_argument("--json", action="store_true", help="以 JSON 输出")
     generate.set_defaults(handler=cmd_generate)
     return parser

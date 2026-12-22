@@ -10,7 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cubebridge.builder import Builder, Parts, ascii_friendly_name, net_kind_of, pick_pin
+from cubebridge.builder import (
+    Builder, Parts, ascii_friendly_name, compute_expected_pin_count,
+    net_kind_of, pick_pin, MINIMAL_MCU_NETS, MINIMAL_LAYOUT,
+    MINIMAL_PERIPHERAL_NETS, MINIMAL_EXPECTED_PIN_COUNT,
+)
 from cubebridge.eda_cli import _extract_json
 from cubebridge.errors import EdaCliError, GenerateError, PinmapError
 from cubebridge.pinmap import PinMap, normalize_symbol_pin_name
@@ -177,6 +181,41 @@ class TestAsciiFriendlyName(unittest.TestCase):
 
     def test_all_chinese_falls_back(self):
         self.assertEqual("CubeBridge", ascii_friendly_name("最小系统"))
+
+
+class TestMinimalTemplate(unittest.TestCase):
+    """最小系统模板完整性：ADC 供电、去耦数量、布局与网络表自洽。"""
+
+    def test_vdda_vssa_connected(self):
+        """VDDA/VSSA 必须接入，否则 ADC 供电悬空（ERC 不一定报 error）。"""
+        nets = {name: (net, kind) for name, net, kind in MINIMAL_MCU_NETS}
+        self.assertEqual(("3V3", "power"), nets.get("VDDA"))
+        self.assertEqual(("GND", "ground"), nets.get("VSSA"))
+
+    def test_four_vdd_decoupling_caps(self):
+        """VBAT/VDD_1/2/3 + VDDA 五个供电脚，至少四只去耦（VDD 每脚一只）。"""
+        caps = [key for key, _, _ in MINIMAL_LAYOUT if key == "cap_100n"]
+        self.assertGreaterEqual(len(caps), 4)
+
+    def test_every_layout_slot_has_nets(self):
+        """每个摆放的器件都要有对应的网络定义，否则生成时会 KeyError。"""
+        for key, x, y in MINIMAL_LAYOUT:
+            slot = "{0}@{1},{2}".format(key, x, y)
+            self.assertIn(slot, MINIMAL_PERIPHERAL_NETS, "缺网络定义：" + slot)
+        for slot in MINIMAL_PERIPHERAL_NETS:
+            self.assertTrue(any(
+                "{0}@{1},{2}".format(k, x, y) == slot for k, x, y in MINIMAL_LAYOUT),
+                "孤立的网络定义：" + slot)
+
+    def test_expected_count_matches_computation(self):
+        """期望引脚数必须是算出来的，不是写死的旧数字。"""
+        computed = compute_expected_pin_count(
+            MINIMAL_MCU_NETS, MINIMAL_LAYOUT, MINIMAL_PERIPHERAL_NETS)
+        self.assertEqual(computed, MINIMAL_EXPECTED_PIN_COUNT)
+        # 3V3: VBAT/VDD_1/2/3/VDDA(5) + NRST 上拉(1) + 四只去耦(4) = 10
+        self.assertEqual(10, computed["3V3"])
+        # GND: VSS_1/2/3/VSSA(4) + BOOT0 下拉(1) + 四只去耦(4) + 两只负载电容(2) = 11
+        self.assertEqual(11, computed["GND"])
 
 
 class TestExtractJson(unittest.TestCase):

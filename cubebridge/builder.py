@@ -290,14 +290,18 @@ def pick_pin(placed: dict, wanted: str) -> str:
 
 
 #: 最小系统要接的网络：脚名 → (网络名, 网络类型)
+#: VDDA/VSSA 是 ADC 的独立供电对，数据手册要求必须接到 3V3/GND；
+#: 漏接时 ADC 不工作，且 ERC 不一定报 error，所以这里显式接上（2026-12-22 补）。
 MINIMAL_MCU_NETS = (
     ("VBAT", "3V3", "power"),
     ("VDD_1", "3V3", "power"),
     ("VDD_2", "3V3", "power"),
     ("VDD_3", "3V3", "power"),
+    ("VDDA", "3V3", "power"),
     ("VSS_1", "GND", "ground"),
     ("VSS_2", "GND", "ground"),
     ("VSS_3", "GND", "ground"),
+    ("VSSA", "GND", "ground"),
     ("NRST", "NRST", "port"),
     ("BOOT0", "BOOT0", "port"),
     ("PD0", "OSC_IN", "port"),
@@ -314,11 +318,15 @@ MINIMAL_MCU_AT = (500, 380)
 #: 外围件布局：器件键 → (槽位 x, 槽位 y)，两列分居 MCU 左右
 #: 注意 EDA 的 y 轴向上为正，y 值越大在图上越靠上；
 #: 标题栏占视觉右下角（x>430 且 y<330），右侧那列必须把 y 抬到 350 以上才不压栏。
+#: 2026-12-22 补两只去耦：F103 有 VBAT/VDD_1/2/3 四个供电脚，每脚一只 100nF；
+#: VDDA 单独一组，另配一只 100nF（就近放在晶振下方）。左列扩为 6 只。
 MINIMAL_LAYOUT = (
-    ("res_10k", 180, 140),     # NRST 上拉（左列最下）
-    ("res_10k", 180, 260),     # BOOT0 下拉
-    ("cap_100n", 180, 380),    # 去耦 1
-    ("cap_100n", 180, 500),    # 去耦 2（左列最上）
+    ("res_10k", 180, 100),     # NRST 上拉（左列最下）
+    ("res_10k", 180, 180),     # BOOT0 下拉
+    ("cap_100n", 180, 260),    # VDD_1 去耦
+    ("cap_100n", 180, 340),    # VDD_2 去耦
+    ("cap_100n", 180, 420),    # VDD_3 去耦
+    ("cap_100n", 180, 500),    # VDDA 去耦（左列最上，避开右侧标题栏）
     ("xtal_8m", 830, 520),     # 8MHz 晶振（右列最上）
     ("cap_22p", 830, 440),     # OSC_IN 负载电容
     ("cap_22p", 830, 360),     # OSC_OUT 负载电容
@@ -326,26 +334,32 @@ MINIMAL_LAYOUT = (
 
 #: 外围件两端接什么：器件键 → (1 脚网络, 2 脚网络)
 MINIMAL_PERIPHERAL_NETS = {
-    "res_10k@180,140": ("NRST", "3V3"),
-    "res_10k@180,260": ("BOOT0", "GND"),
-    "cap_100n@180,380": ("3V3", "GND"),
+    "res_10k@180,100": ("NRST", "3V3"),
+    "res_10k@180,180": ("BOOT0", "GND"),
+    "cap_100n@180,260": ("3V3", "GND"),
+    "cap_100n@180,340": ("3V3", "GND"),
+    "cap_100n@180,420": ("3V3", "GND"),
     "cap_100n@180,500": ("3V3", "GND"),
     "xtal_8m@830,520": ("OSC_IN", "OSC_OUT"),
     "cap_22p@830,440": ("OSC_IN", "GND"),
     "cap_22p@830,360": ("OSC_OUT", "GND"),
 }
 
-#: 每个网络应有的引脚数，用来对账网表；数量来自上面三张表逐条相加，不是估的
-MINIMAL_EXPECTED_PIN_COUNT = {
-    "3V3": 7,      # VBAT/VDD_1/VDD_2/VDD_3 + NRST 上拉一端 + 两只去耦各一端
-    "GND": 8,      # VSS_1/2/3 + BOOT0 下拉一端 + 两只去耦一端 + 两只负载电容一端
-    "NRST": 2,     # MCU NRST + 上拉电阻
-    "BOOT0": 2,    # MCU BOOT0 + 下拉电阻
-    "OSC_IN": 3,   # PD0 + 晶振 1 脚 + 负载电容
-    "OSC_OUT": 3,  # PD1 + 晶振 2 脚 + 负载电容
-    "SWDIO": 1,
-    "SWCLK": 1,
-}
+#: 每个网络应有的引脚数，用来对账网表。
+#: 不再手写常量：从 MCU 网络表 + 外围件布局直接算出来，避免改了布局忘了改数字。
+def compute_expected_pin_count(mcu_nets, layout, peripheral_nets) -> dict:
+    counts = {}
+    for _, net, _ in mcu_nets:
+        counts[net] = counts.get(net, 0) + 1
+    for key, x, y in layout:
+        slot = "{0}@{1},{2}".format(key, x, y)
+        for net in peripheral_nets[slot]:
+            counts[net] = counts.get(net, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+MINIMAL_EXPECTED_PIN_COUNT = compute_expected_pin_count(
+    MINIMAL_MCU_NETS, MINIMAL_LAYOUT, MINIMAL_PERIPHERAL_NETS)
 
 
 def net_kind_of(net: str) -> str:
