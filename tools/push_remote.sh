@@ -40,7 +40,13 @@ else
 fi
 
 echo "推送分支与 tag……"
-git push -u origin master
-git push origin v0.1.2
+# 若当前环境需要代理（如本机 7897 SOCKS5），可通过环境变量传入：
+#   GIT_PROXY_URL=socks5://127.0.0.1:7897 bash tools/push_remote.sh <URL>
+PROXY_ARGS=()
+if [ -n "${GIT_PROXY_URL:-}" ]; then
+	PROXY_ARGS=(-c "http.proxy=$GIT_PROXY_URL" -c "https.proxy=$GIT_PROXY_URL")
+fi
+git "${PROXY_ARGS[@]}" push -u origin main
+git "${PROXY_ARGS[@]}" push origin v0.1.2
 
 echo "完成。公开链接：$URL"
