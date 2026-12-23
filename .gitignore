@@ -9,3 +9,4 @@ extension/node_modules/
 extension/dist/
 extension/build/dist/
 docs/eda/_iter/
+*.miora
