@@ -390,10 +390,12 @@ function report(result, source, pcb) {
 	if (result.extraSignals.length)
 		lines.push(`.ioc 额外信号：${result.extraSignals.join('、')}`);
 	if (pcb) {
-		lines.push('', 'PCB：');
-		lines.push(`板框 1 个，导入器件 ${pcb.components} 个，走线 ${pcb.tracks} 段，剩余飞线 ${pcb.ratlines} 条`);
+		lines.push('', `PCB（${pcb.layerCount} 层铜${pcb.planes ? `，Inner1 GND / Inner2 3V3 内电层 ${pcb.planes} 个` : ''}）：`);
+		lines.push(`板框 1 个，导入器件 ${pcb.components} 个，走线 ${pcb.tracks} 段，过孔 ${pcb.vias} 个，剩余飞线 ${pcb.ratlines} 条`);
 		lines.push(`自动布局：${pcb.layoutOk ? '完成' : '跳过'}；自动布线：${pcb.routed}/${pcb.totalNets} 网络`);
 		lines.push(`PCB DRC：${pcb.drcState === 'passed' ? '通过' : '未通过'}（${pcb.drcCount} 条违规）`);
+		if (pcb.layerErr || pcb.pourErr)
+			lines.push(`层配置提示：${pcb.layerErr || ''} ${pcb.pourErr || ''}`.trim());
 	}
 	eda.sys_Dialog.showInformationMessage(lines.join('\n'), 'CubeBridge 生成完成（原理图 + PCB）');
 }
@@ -466,21 +468,81 @@ async function buildPcbStage() {
 	const finalPoly = eda.pcb_MathPolygon.createPolygon([fx1, fy1, 'L', fx2, fy1, fx2, fy2, fx1, fy2, fx1, fy1]);
 	await eda.pcb_PrimitivePolyline.create('', 11, finalPoly, 5, false);
 
-	try { await eda.pcb_Document.clearRouting(); } catch (_e) { /* 首次无布线 */ }
-	const routing = await eda.pcb_Document.autoRouting({ optimization: 1, cornerStyle: 0 });
+	// 4 层板：Top(1) / Inner1(15, GND 平面) / Inner2(16, 3V3 平面) / Bottom(2)
+	// 必须在 importChanges + 自动布局 + 板框全部完成后再设层数：提前设置会被文档刷新复位
+	let layerCount = 2;
+	let layerErr = '';
+	try {
+		if (eda.pcb_Layer && typeof eda.pcb_Layer.setTheNumberOfCopperLayers === 'function') {
+			const ok = await eda.pcb_Layer.setTheNumberOfCopperLayers(4);
+			layerCount = await eda.pcb_Layer.getTheNumberOfCopperLayers();
+			if (!ok || layerCount < 4) layerErr = `set4=${ok}, count=${layerCount}`;
+		}
+	} catch (_e) { layerErr = String(_e); layerCount = 2; }
+	const routeLayers = layerCount >= 4 ? [1, 15, 16, 2] : [1, 2];
+	// 用 existingPrimitiveMode:'remove' 让引擎先清旧铜再重布；实测比先 clearRouting 再空板布线快一个量级
+	const routing = await eda.pcb_Document.autoRouting({
+		optimization: 1,
+		cornerStyle: 0,
+		existingPrimitiveMode: 'remove',
+		layers: routeLayers,
+	});
+
+	// 内电层：Inner1 = GND 平面，Inner2 = 3V3 平面（实心铺铜，内缩 20 mil 避开板框）
+	let planes = 0;
+	let pourErr = '';
+	if (layerCount >= 4 && eda.pcb_PrimitivePour) {
+		try {
+			for (const old of (await eda.pcb_PrimitivePour.getAll()) || [])
+				await eda.pcb_PrimitivePour.delete(old.getState_PrimitiveId());
+			const inset = margin - 20;
+			const px1 = fx1 + inset, py1 = fy1 + inset, px2 = fx2 - inset, py2 = fy2 - inset;
+			for (const spec of [{ net: 'GND', layer: 15, name: 'GND_PLANE' }, { net: '3V3', layer: 16, name: '3V3_PLANE' }]) {
+				try {
+					const planePoly = eda.pcb_MathPolygon.createPolygon([px1, py1, 'L', px2, py1, px2, py2, px1, py2, px1, py1]);
+					const p = await eda.pcb_PrimitivePour.create(spec.net, spec.layer, planePoly, 'solid', false, spec.name, 0, 10, false);
+					if (p && spec.layer === 15 && p.setState_PreserveSilos) {
+						p.setState_PreserveSilos(true);
+						if (p.done) await p.done();
+					}
+					if (p) planes++;
+				} catch (_e) { if (!pourErr) pourErr = spec.layer + ':' + String(_e); }
+			}
+			// GND 平面需要至少一个 GND 过孔锚定，否则填充孤岛会被 DRC 判 No Connection
+			const gndVias = ((await eda.pcb_PrimitiveVia.getAll()) || []).filter(function (v) { return v.getState_Net && v.getState_Net() === 'GND'; });
+			if (!gndVias.length && eda.pcb_PrimitiveVia) {
+				const gndTracks = ((await eda.pcb_PrimitiveLine.getAll()) || []).filter(function (l) {
+					return l.getState_Net && l.getState_Net() === 'GND' && l.getState_Layer() === 1;
+				});
+				if (gndTracks.length) {
+					const t = gndTracks[0];
+					const vx = (t.getState_StartX() + t.getState_EndX()) / 2;
+					const vy = (t.getState_StartY() + t.getState_EndY()) / 2;
+					try { await eda.pcb_PrimitiveVia.create('GND', vx, vy, 12, 24, 0, null, null, false); } catch (_e) { /* 锚点失败不阻断 */ }
+				}
+			}
+			await eda.pcb_PrimitivePour.rebuildAllCopperRegions();
+		} catch (_e) { /* 平面铺铜失败不影响布线结果 */ }
+	}
 	await eda.pcb_Drc.check();
 	const drc = await eda.pcb_Drc.getDrcResult();
 	const rats = await eda.pcb_Document.getRatlines();
 	const tracks = await eda.pcb_PrimitiveLine.getAll();
+	const vias = eda.pcb_PrimitiveVia ? await eda.pcb_PrimitiveVia.getAll() : [];
 	await eda.pcb_Document.save();
 	try { await eda.pcb_Document.zoomToBoardOutline(); } catch (_e) { /* 缩放失败不影响结果 */ }
 	return {
 		components: (placed || []).length,
+		layerCount,
+		planes,
+		layerErr,
+		pourErr,
 		layoutOk,
 		routed: routing && routing.successNetsCount,
 		totalNets: routing && routing.totalNetsCount,
 		ratlines: rats && typeof rats.total === 'number' ? rats.total : (Array.isArray(rats) ? rats.length : 0),
 		tracks: (tracks || []).length,
+		vias: (vias || []).length,
 		drcState: drc && drc.state,
 		drcCount: drc && drc.totalCount,
 	};
@@ -575,12 +637,12 @@ export function generateFromPath() {
 export function about() {
 	eda.sys_Dialog.showInformationMessage(
 		[
-			'CubeBridge 0.1.4',
-			'把 STM32CubeMX 的 .ioc 直接变成嘉立创EDA里的最小系统原理图 + PCB。',
+			'CubeBridge 0.1.8',
+			'把 STM32CubeMX 的 .ioc 直接变成嘉立创EDA里的最小系统原理图 + 4 层 PCB。',
 			'支持：STM32F103C8T6 / LQFP48 / CubeMX v6 的 .ioc',
 			'',
 			'原理图：生成 8 个器件、13 个固定网络，引出 .ioc 配置信号，跑 DRC 与 PADS 网表对账；',
-			'PCB：导入变更 → 生成板框 → 自动布局 → 自动布线 → PCB DRC → 保存。',
+			'PCB：4 层板（Top / Inner1 GND 平面 / Inner2 3V3 平面 / Bottom）→ 板框 → 自动布局 → 4 层布线 → 内电层铺铜 → PCB DRC → 保存。',
 		].join('\n'),
 		'关于 CubeBridge',
 	);

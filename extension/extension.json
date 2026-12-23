@@ -3,7 +3,7 @@
 	"uuid": "cubebridgecubemxminsys0000000000",
 	"displayName": "CubeBridge · CubeMX 转最小系统",
 	"description": "读取 STM32CubeMX 的 .ioc，在嘉立创EDA里直接生成 STM32F103C8T6 最小系统原理图与 PCB，并自动布局布线、DRC 与网表对账。",
-	"version": "0.1.4",
+	"version": "0.1.8",
 	"publisher": "CubeBridge",
 	"engines": {
 		"eda": ">=3.2.0"
