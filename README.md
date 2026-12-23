@@ -1,16 +1,25 @@
 # CubeBridge
 
-把 STM32CubeMX 的 `.ioc` 当唯一事实源，通过**嘉立创EDA专业版 CLI** 在 EDA 里生成原理图工程，并自动跑 DRC 与 PADS 网表对账。生成后还能反向对账：把 `.ioc` 契约与最终网表逐网络比对，形成双向闭环；并可从配置动态给出 CubeMX 优化提示。
+把 STM32CubeMX 的 `.ioc` 当唯一事实源，以**嘉立创EDA专业版官方扩展（`.eext`）**为主体：在 EDA 界面里点菜单选 `.ioc`，全部逻辑跑在 EDA 进程内，用 `eda.*` 接口搜器件、放符号、挂网络、跑 DRC、导 PADS 网表逐网络对账，并弹出结论。CLI 与 Python 生成器仅作开发期批量验证与全系列芯片适配研究使用，不是交付主体。
 
-本项目参加嘉立创EDA「AI驱动硬件开发工具生态热身赛」工具生态赛道。核心是**实质接入 `lceda-pro` CLI 与 `.eprj3` 工程数据**：所有操作都在 EDA 进程内执行官方接口，不是预设结果的演示。
+本项目参加嘉立创EDA「AI驱动硬件开发工具生态热身赛」工具生态赛道。核心是**完全基于嘉立创EDA扩展体系**：从菜单到图元全部在 EDA 进程内完成，不是预设结果的演示，也不依赖外部程序落图。
 
 ## 它解决什么问题
 
-硬件工程师在 CubeMX 里配好引脚后，还要在 EDA 里手工搜器件、摆符号、连网络、查 DRC。这一步重复、易错。CubeBridge 让这一切变成一条命令：读 `.ioc` → 建 `.eprj3` 工程 → 放器件连线 → DRC → 网表对账 → 输出结果。
+硬件工程师在 CubeMX 里配好引脚后，还要在 EDA 里手工搜器件、摆符号、连网络、查 DRC。这一步重复、易错。CubeBridge 把这一步做成 EDA 里的一个菜单：选 `.ioc` → 放器件连线 → DRC → 网表对账 → 弹结果。
 
-## 快速开始
+## 快速开始（主体：EDA 扩展）
 
-要求：Python 3、嘉立创EDA专业版 ≥4.1.70（CLI 能力从该版本起提供）。
+要求：嘉立创EDA专业版 ≥3.2.0（实测 4.1.126）。
+
+1. 打开 **高级 → 扩展管理器 → 导入**，选择 `dist/cubebridge-minsys_v0.1.3.eext`。
+2. 在「已安装」里打开 CubeBridge 的 **权限/配置**，勾选 **「允许外部交互」** 与 **「显示在顶部菜单」**。
+3. 在顶部 **设置(I) → 更多(⌄) → CubeBridge → 从 .ioc 生成最小系统…**，选 CubeMX 保存的 `.ioc`。
+4. 生成完成后弹窗给出器件数、网络数、PADS 网表对照、DRC 与 `.ioc` 额外信号映射；在画布上按 `K` 适应全图即可查看。
+
+实测（`samples/s2_uart_i2c.ioc`，2026-12-23 界面内真实运行）：8 个器件、12 个网络、网络对照全部一致、DRC 20 条 warning（0 error），`.ioc` 额外信号 `PA9→USART1_TX / PA10→USART1_RX / PB6→I2C1_SCL / PB7→I2C1_SDA` 全部落实。
+
+### 开发期验证入口（辅助）
 
 ```bash
 git clone https://github.com/Ralph1929/CubeBridge.git
@@ -46,7 +55,7 @@ python -m cubebridge generate samples/s3_spi_key.ioc --json    # SPI+按键：14
 
 也可 `python tests/acceptance/run_all.py` 一键跑（连续建工程偶发卡住，遇到就逐条跑）。实测记录与判定标准见 `docs/验收案例实测记录.md`，目标验收表见 `docs/目标验收表.md`。演示视频见 `docs/demo.avi`（22 秒，展示使用场景、实际操作、运行结果）。
 
-单元测试 69 个：`python -m unittest discover -s tests -t .`
+单元测试 85 个：`python -m unittest discover -s tests -t .`
 
 ## 双向闭环：反向对账与优化提示
 
@@ -75,11 +84,13 @@ python -m cubebridge advice samples/s2_uart_i2c.ioc --json   # 从 .ioc 动态�
 
 生成链路：`ioc_parser` 解析契约 → `pinmap` 三重断言 → `builder.build_from_ioc` 建工程/放器件/连线 → `sch_Drc.check` + `sch_Netlist.getNetlist("PADS")` 自检对账。
 
-## 嘉立创EDA扩展（辅助入口）
+## 嘉立创EDA扩展（交付主体）
 
-仓库里还有一个官方扩展包 `dist/cubebridge-minsys_v0.1.2.eext`，用嘉立创官方 SDK 构建，装在 EDA 里后可在菜单里点选 `.ioc` 生成原理图。它是"在软件界面里用"的入口，与 CLI 工具读同一份器件表、生成结构一致。赛事达标依据是上面的 CLI 主体，扩展是补充。
+交付主体是官方扩展包 `dist/cubebridge-minsys_v0.1.3.eext`，用嘉立创官方 `easyeda-api-sdk` 构建，全部逻辑在 `ext/cubebridge/src/index.ts` 内，通过 `eda.sch_PrimitiveComponent` / `eda.sch_PrimitiveWire` / `eda.sch_Drc` / `eda.sch_Netlist` / `eda.sys_FileSystem` 等官方接口落图与自检，不调用外部程序、不直接改写 `.eprj3` 文件。
 
-扩展源码在 `extension/`，`npm ci && npm run build` 可复现构建出字节一致的包。安装与使用见 `docs/CubeBridge扩展-安装与使用.md`，界面实拍见 `docs/CubeBridge扩展-在嘉立创里的工作流程.html`。
+菜单入口：**设置(I) → 更多(⌄) → CubeBridge**，包含「从 .ioc 生成最小系统…」「按 .ioc 路径生成…」「关于 CubeBridge」。
+
+`npm ci && npm run build` 可复现构建。安装与使用见 `docs/CubeBridge扩展-安装与使用.md`，界面实拍见 `docs/CubeBridge扩展-在嘉立创里的工作流程.html`。扩展 v0.1.3 已在 4.1.126 可见窗口中真实跑通（见上文实测数据）。
 
 ## 芯片支持（全系列自动适配）
 
@@ -104,7 +115,7 @@ python -m cubebridge generate samples/s4_f407vg.ioc \
 ```
 cubebridge/     解析、映射、生成器、CLI 桥；chipdb.py 读 CubeMX 官方库（全系列数据源）
 tests/          85 个单测（含跨系列）+ acceptance/ 三个端到端案例
-extension/      EDA 扩展源码（辅助入口，可复现构建）
+ext/cubebridge/ EDA 扩展源码（交付主体，可复现构建 .eext）
 dist/           发布的 .eext 安装包
 release/        自包含发布包与自检脚本
 samples/        四份 .ioc 样例（含 F407 跨系列）
