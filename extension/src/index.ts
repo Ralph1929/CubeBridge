@@ -371,8 +371,8 @@ async function buildMinimalSystem(iocPins) {
  * 五、菜单入口
  * ------------------------------------------------------------------ */
 
-function report(result, source) {
-	const lines = [`来源：${source}`, `器件 ${result.devices} 个，网络 ${result.nets} 个（其中 .ioc 信号 ${result.extraCount} 个）`, '', '网络对账（工具挂的脚数 vs PADS 网表）：'];
+function report(result, source, pcb) {
+	const lines = [`来源：${source}`, `原理图：器件 ${result.devices} 个，网络 ${result.nets} 个（其中 .ioc 信号 ${result.extraCount} 个）`, '', '网络对账（工具挂的脚数 vs PADS 网表）：'];
 	const nets = Object.keys(result.expected).sort();
 	let row = '';
 	nets.forEach((net, i) => {
@@ -389,7 +389,101 @@ function report(result, source) {
 	lines.push(`DRC：${result.drcTotal} 条 ${JSON.stringify(result.drcCount)}`);
 	if (result.extraSignals.length)
 		lines.push(`.ioc 额外信号：${result.extraSignals.join('、')}`);
-	eda.sys_Dialog.showInformationMessage(lines.join('\n'), 'CubeBridge 生成完成');
+	if (pcb) {
+		lines.push('', 'PCB：');
+		lines.push(`板框 1 个，导入器件 ${pcb.components} 个，走线 ${pcb.tracks} 段，剩余飞线 ${pcb.ratlines} 条`);
+		lines.push(`自动布局：${pcb.layoutOk ? '完成' : '跳过'}；自动布线：${pcb.routed}/${pcb.totalNets} 网络`);
+		lines.push(`PCB DRC：${pcb.drcState === 'passed' ? '通过' : '未通过'}（${pcb.drcCount} 条违规）`);
+	}
+	eda.sys_Dialog.showInformationMessage(lines.join('\n'), 'CubeBridge 生成完成（原理图 + PCB）');
+}
+
+/**
+ * 把当前原理图变更导入 PCB，生成板框、自动布局、自动布线、跑 PCB DRC 并保存。
+ * 全部走 EDA 官方 eda.* 接口，跑在扩展上下文内，不借助外部程序。
+ */
+async function buildPcbStage() {
+	try { await eda.sch_Document.save(); } catch (_e) { /* 保存失败不阻断导入 */ }
+	const page = await eda.dmt_Schematic.getCurrentSchematicPageInfo();
+	if (!page || !page.uuid)
+		throw new Error('拿不到当前原理图页 UUID');
+
+	let pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+	if (!pcbs || !pcbs.length) {
+		const created = await eda.dmt_Pcb.createPcb('PCB1');
+		if (!created)
+			throw new Error('创建 PCB 失败');
+		try { await eda.dmt_Project.waitForReady(); } catch (_e) { /* 忽略等待失败 */ }
+		pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+	}
+	if (!pcbs || !pcbs.length)
+		throw new Error('工程内没有可用 PCB');
+
+	const pcbUuid = pcbs[0].uuid;
+	const tab = await eda.dmt_EditorControl.openDocument(pcbUuid);
+	await eda.dmt_EditorControl.waitForDocumentReady(tab);
+	const imported = await eda.pcb_Document.importChanges(page.uuid, true);
+	if (!imported)
+		throw new Error('原理图变更导入 PCB 失败');
+
+	const comps = await eda.pcb_PrimitiveComponent.getAll();
+	let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+	for (const c of comps || []) {
+		if (typeof c.x === 'number') { minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); }
+		if (typeof c.y === 'number') { minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); }
+	}
+	if (!isFinite(minX)) throw new Error('PCB 内没有可用器件，无法生成板框');
+
+	// 闭合板框必须用 Polyline 画在 BOARD_OUTLINE(11) 层，留 300 mil 余量
+	const margin = 300;
+	const x1 = minX - margin, y1 = minY - margin;
+	const x2 = maxX + margin, y2 = maxY + margin;
+	for (const o of (await eda.pcb_PrimitivePolyline.getAll()) || []) {
+		if (o.getState_Layer && o.getState_Layer() === 11)
+			await eda.pcb_PrimitivePolyline.delete(o.getState_PrimitiveId());
+	}
+	const poly = eda.pcb_MathPolygon.createPolygon([x1, y1, 'L', x2, y1, x2, y2, x1, y2, x1, y1]);
+	if (!poly) throw new Error('板框多边形构造失败');
+	await eda.pcb_PrimitivePolyline.create('', 11, poly, 5, false);
+
+	let layoutOk = false;
+	try {
+		const lr = await eda.pcb_Document.autoLayout();
+		layoutOk = !!(lr && lr.success);
+	} catch (_e) { /* 布局失败不阻断布线 */ }
+	// 布局后器件位置会变，重算板框包住最终位置
+	const placed = await eda.pcb_PrimitiveComponent.getAll();
+	minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
+	for (const c of placed || []) {
+		if (typeof c.x === 'number') { minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); }
+		if (typeof c.y === 'number') { minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); }
+	}
+	const fx1 = minX - margin, fy1 = minY - margin, fx2 = maxX + margin, fy2 = maxY + margin;
+	for (const o of (await eda.pcb_PrimitivePolyline.getAll()) || []) {
+		if (o.getState_Layer && o.getState_Layer() === 11)
+			await eda.pcb_PrimitivePolyline.delete(o.getState_PrimitiveId());
+	}
+	const finalPoly = eda.pcb_MathPolygon.createPolygon([fx1, fy1, 'L', fx2, fy1, fx2, fy2, fx1, fy2, fx1, fy1]);
+	await eda.pcb_PrimitivePolyline.create('', 11, finalPoly, 5, false);
+
+	try { await eda.pcb_Document.clearRouting(); } catch (_e) { /* 首次无布线 */ }
+	const routing = await eda.pcb_Document.autoRouting({ optimization: 1, cornerStyle: 0 });
+	await eda.pcb_Drc.check();
+	const drc = await eda.pcb_Drc.getDrcResult();
+	const rats = await eda.pcb_Document.getRatlines();
+	const tracks = await eda.pcb_PrimitiveLine.getAll();
+	await eda.pcb_Document.save();
+	try { await eda.pcb_Document.zoomToBoardOutline(); } catch (_e) { /* 缩放失败不影响结果 */ }
+	return {
+		components: (placed || []).length,
+		layoutOk,
+		routed: routing && routing.successNetsCount,
+		totalNets: routing && routing.totalNetsCount,
+		ratlines: rats && typeof rats.total === 'number' ? rats.total : (Array.isArray(rats) ? rats.length : 0),
+		tracks: (tracks || []).length,
+		drcState: drc && drc.state,
+		drcCount: drc && drc.totalCount,
+	};
 }
 
 async function runFromText(text, source) {
@@ -398,7 +492,8 @@ async function runFromText(text, source) {
 	const map = parseIoc(text);
 	const meta = validateIoc(map);
 	const result = await buildMinimalSystem(extractPins(map));
-	report(result, `${source}（ioc v${meta.version}）`);
+	const pcb = await buildPcbStage();
+	report(result, `${source}（ioc v${meta.version}）`, pcb);
 }
 
 /**
@@ -467,7 +562,7 @@ export function generateFromPath() {
 			try {
 				const file = await eda.sys_FileSystem.readFileFromFileSystem(String(value));
 				if (!file)
-					throw new Error('读不到这个文件（路径要对，且扩展要开“外部交互”权限）');
+					throw new Error('当前 EDA 版本的按路径读文件接口未返回内容，请改用「从 .ioc 生成最小系统…」选择文件');
 				await runFromText(await readFileText(file), file.name || value);
 			}
 			catch (e) {
@@ -480,12 +575,12 @@ export function generateFromPath() {
 export function about() {
 	eda.sys_Dialog.showInformationMessage(
 		[
-			'CubeBridge 0.1.0',
-			'把 STM32CubeMX 的 .ioc 直接变成嘉立创EDA里的最小系统原理图。',
+			'CubeBridge 0.1.4',
+			'把 STM32CubeMX 的 .ioc 直接变成嘉立创EDA里的最小系统原理图 + PCB。',
 			'支持：STM32F103C8T6 / LQFP48 / CubeMX v6 的 .ioc',
 			'',
-			'生成 8 个器件、13 个固定网络，并把 .ioc 里配置过的信号引脚也引出来；',
-			'生成后自动跑 DRC，并用 PADS 网表对账。',
+			'原理图：生成 8 个器件、13 个固定网络，引出 .ioc 配置信号，跑 DRC 与 PADS 网表对账；',
+			'PCB：导入变更 → 生成板框 → 自动布局 → 自动布线 → PCB DRC → 保存。',
 		].join('\n'),
 		'关于 CubeBridge',
 	);

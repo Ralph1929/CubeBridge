@@ -25,9 +25,7 @@ function main() {
 	const rootDir = path.join(__dirname, '../');
 	const extensionName = extensionConfig.name ?? 'extension';
 	const extensionVersion = extensionConfig.version ?? '1.0.0';
-	const outputDir = path.join(__dirname, 'dist');
-	fs.ensureDirSync(outputDir); // 干净 clone 后此目录不存在，打包前自建，避免 ENOENT
-	const outputPath = path.join(outputDir, `${extensionName}_v${extensionVersion}.eext`);
+	const outputPath = path.join(__dirname, 'dist', `${extensionName}_v${extensionVersion}.eext`);
 
 	packageExtension(rootDir, outputPath).then(() => {
 		console.log(`Packaging complete: ${outputPath}`);

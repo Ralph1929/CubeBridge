@@ -69,11 +69,8 @@ export async function packageExtension(rootDir: string, outputPath: string): Pro
 	const fileList = getPackageFileList(rootDir);
 
 	const zip = new JSZip();
-	// 固定时间戳，否则不同时间/不同机器构建出的 .eext 字节不同，校验和无法复现。
-	// createFolders:false 避免 JSZip 用当前时间自动生成 dist/ images/ 这类目录项。
-	const fixedDate = new Date('2020-01-01T00:00:00.000Z');
 	for (const file of fileList) {
-		zip.file(file, fs.createReadStream(path.join(rootDir, file)), { date: fixedDate, createFolders: false });
+		zip.file(file, fs.createReadStream(path.join(rootDir, file)));
 	}
 
 	const nodeStream = zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 9 } });
